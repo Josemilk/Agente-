@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.PythonSkillRuntime
 import com.example.bridge.AgentBridge
 import com.example.bridge.AgentTools
 import com.example.bridge.AiBrain
@@ -99,7 +100,8 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val projectBuilder = AndroidProjectBuilder(application, workspace, brain)
     private val cloudCompiler = ApkCloudCompiler(application)
     private val bridge = AgentBridge(
-        dao, workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler
+        dao, workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler,
+        PythonSkillRuntime(application),
     )
 
     val downloadState: StateFlow<ModelDownloadState> = downloader.state
