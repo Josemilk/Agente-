@@ -59,7 +59,10 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"max_attempts debe estar entre 1 y {_MAX_ATTEMPTS} en {sid}.")
 
     for sid, step in by_id.items():
-        for dep in step.get("depends_on", []):
+        deps = step.get("depends_on", [])
+        if not isinstance(deps, list):
+            continue
+        for dep in deps:
             if dep == sid:
                 errors.append(f"El paso {sid} depende de sí mismo.")
             elif dep not in by_id:
@@ -76,7 +79,10 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
         if sid in visited:
             return
         visiting.add(sid)
-        for dep in by_id[sid].get("depends_on", []):
+        deps = by_id[sid].get("depends_on", [])
+        if not isinstance(deps, list):
+            deps = []
+        for dep in deps:
             if dep in by_id:
                 visit(dep)
         visiting.remove(sid)

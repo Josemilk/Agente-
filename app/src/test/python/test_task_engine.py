@@ -25,6 +25,12 @@ class TaskEngineTests(unittest.TestCase):
         self.plan["steps"][1]["depends_on"] = ["missing"]
         self.assertFalse(validate_plan(self.plan)["ok"])
 
+    def test_malformed_dependency_type_is_rejected_without_crashing(self):
+        self.plan["steps"][1]["depends_on"] = None
+        verdict = validate_plan(self.plan)
+        self.assertFalse(verdict["ok"])
+        self.assertTrue(verdict["errors"])
+
     def test_dependency_output_flows_to_next_step(self):
         seen = []
         def executor(name, payload, dependencies):

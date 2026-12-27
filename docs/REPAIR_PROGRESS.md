@@ -41,7 +41,7 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [ ] B10. Catálogo tipado de herramientas nativas Kotlin con contratos uniformes y registro dinámico.
 - [ ] B11. Integración MCP opcional para herramientas externas; todavía no implementada.
 - [x] B12. Pruebas unitarias Python añadidas y ejecutadas correctamente en GitHub Actions; prueba instrumentada Android añadida, pendiente de ejecución en emulador.
-- [ ] B13. CI compila APK y publica artefacto. Workflow actualizado con subida del APK; falta confirmar ejecución verde.
+- [ ] B13. CI compila APK y publica artefacto. El job `android-debug` pasó y subió el APK en el run `52179202735` (commit `fe29203c`); falta repetir con el código más reciente y pasar instrumentación.
 - [ ] B14. Auditoría de permisos, confirmación de acciones externas/irreversibles y registro de operaciones.
 - [ ] B15. Unificar `assets/python` y `src/main/python`.
 - [ ] B16. Verificar catálogo de modelos Gemini y fallback.
@@ -50,6 +50,11 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [x] B19. Añadido catálogo nativo inicial de herramientas de solo lectura: búsqueda web, lectura de URL y calculadora. Las habilidades pueden encadenarlas mediante `tool_calls` y `tool_results` (máximo 5 ciclos y 8 llamadas).
 - [x] B20. Después de aprobar la promoción de una habilidad, AgentBridge ejecuta automáticamente la petición original y muestra el resultado observado.
 - [x] B21. Añadidos límites básicos de CPU para bucles generados (`while` rechazado y `range` máximo 10000).
+- [x] B22. Motor de ejecución de planes DAG en Python: valida esquema, IDs, dependencias y ciclos; ejecuta en orden, transfiere resultados entre pasos, limita tamaño/reintentos y registra éxitos, fallos y omisiones.
+- [ ] B23. Integrar el motor DAG con `AgentBridge`, `AiBrain` y herramientas Kotlin; generar planes JSON desde el modelo y ejecutarlos con observación y reparación.
+- [ ] B24. Federación multi-IA: conectores configurables por proveedor, protocolos compatibles, selección por tarea, traspaso de contexto y verificación cruzada.
+- [ ] B25. MCP cliente real, descubrimiento de servidores/herramientas y permisos por servidor.
+- [ ] B26. Navegador automatizado con sesiones, control de descargas, formularios y seguimiento de estado; el lector web actual solo extrae texto HTTP.
 
 ## C. Evidencia CI
 
