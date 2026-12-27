@@ -5,6 +5,7 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Embedded CPython adapter and persistent, app-private skill store.
@@ -22,6 +23,7 @@ class PythonSkillRuntime(context: Context) {
     }
     private val module = python.getModule("agent_runtime.runtime")
     private val skillsDir = File(appContext.filesDir, "agent_skills")
+    private val manifestFile = File(skillsDir, "manifest.json")
 
     fun runtimeInfo(): String = module.callAttr("runtime_info").toString()
 
@@ -47,8 +49,35 @@ class PythonSkillRuntime(context: Context) {
             temp.delete()
             error("No se pudo instalar la habilidad.")
         }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(code.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val manifest = runCatching {
+            if (manifestFile.isFile) JSONObject(manifestFile.readText(Charsets.UTF_8)) else JSONObject()
+        }.getOrDefault(JSONObject())
+        manifest.put(
+            safeName,
+            JSONObject()
+                .put("file", target.name)
+                .put("sha256", digest)
+                .put("contract_version", 1)
+                .put("installed_at_ms", System.currentTimeMillis())
+        )
+        val manifestTemp = File(skillsDir, "manifest.json.tmp")
+        manifestTemp.writeText(manifest.toString(2), Charsets.UTF_8)
+        if (manifestFile.exists() && !manifestFile.delete()) {
+            manifestTemp.delete()
+            error("Habilidad instalada, pero no se pudo actualizar el manifiesto.")
+        }
+        if (!manifestTemp.renameTo(manifestFile)) {
+            manifestTemp.delete()
+            error("Habilidad instalada, pero no se pudo guardar el manifiesto.")
+        }
         return target.name
     }
+
+    fun skillManifest(): String =
+        if (manifestFile.isFile) manifestFile.readText(Charsets.UTF_8) else "{}"
 
     fun executeSkill(name: String, inputJson: String = "{}"): String {
         val safeName = name.lowercase().removeSuffix(".py")
