@@ -1,1 +1,1 @@
-"""Agent runtime package embedded by Chaquopy."""
+"""Agent runtime package."""
