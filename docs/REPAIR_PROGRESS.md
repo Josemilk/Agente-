@@ -14,12 +14,12 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [ ] A07. `planificador.py` heredado sigue generando texto con un máximo de cinco pasos; el flujo Kotlin principal ya utiliza `AiBrain.planTask` y `AutonomousTaskRunner` para DAG JSON, pero queda retirar el planificador heredado.
 - [ ] A08. El creador Python heredado todavía escribe en rutas del paquete fuente. El flujo Kotlin principal guarda el taller en el almacenamiento privado de la app, pero hay que retirar o adaptar el flujo Python heredado.
 - [x] A09. No había registro persistente de habilidades instaladas. Se añadió `filesDir/agent_skills/manifest.json` con SHA-256, versión de contrato y fecha de instalación.
-- [ ] A10. No existía ciclo de observación y reparación. Ya hay autorreparación de una habilidad que falla, con validación y prueba antes de reemplazarla; falta generalizarlo al plan multipaso.
+- [ ] A10. No existía ciclo de observación y reparación. Ya hay autorreparación de una habilidad individual; el DAG todavía necesita reparación de pasos y replanificación.
 - [ ] A11. No existían pruebas instrumentadas Android. Se añadió una prueba para iniciar CPython, instalar, ejecutar y verificar una habilidad; falta verla pasar en emulador CI.
 - [ ] A12. Existen copias de Python en `assets/python` y `src/main/python`; falta definir una única fuente de verdad.
-- [ ] A13. El manifiesto incluye permisos de SMS, registro de llamadas, estado telefónico e instalación de APK. Falta auditar necesidad, consentimiento y mínimo privilegio.
+- [ ] A13. El manifiesto declara SMS, registro de llamadas, estado telefónico e instalación de APK. Pendiente auditar usos reales en código y retirar permisos no imprescindibles.
 - [ ] A14. Falta verificar todos los IDs de modelos Gemini contra Firebase AI Logic y documentar los fallbacks disponibles.
-- [ ] A15. La compilación Android inicial falló por usar mal la API Java de Chaquopy. Se corrigió a `Python.getInstance().getModule(...)`; falta confirmar una compilación verde posterior.
+- [x] A15. La compilación Android debug pasó en el run `52181912960` para `e8a10e30`; la prueba instrumentada seguía ejecutándose al último sondeo.
 - [x] A19. El ViewModel construía AgentBridge directamente y no inyectaba Chaquopy. Corregido: ahora el AgentBridge usado por la aplicación recibe `PythonSkillRuntime`.
 - [x] A20. La habilidad no podía pedir herramientas nativas. Se añadió un protocolo declarativo para `web_search`, `read_url` y `calculate`, con resultados reales devueltos a Python.
 - [x] A21. Las habilidades podían pedir ciclos infinitos con `while` o `range` excesivo. Se rechazan bucles `while` y se limita `range` a 10000 iteraciones; no equivale a sandbox fuerte.
@@ -37,11 +37,11 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [x] B06. Ejecutar habilidades aprendidas y entregar al modelo el resultado observado.
 - [x] B07. Persistir habilidades en almacenamiento privado con manifiesto SHA-256.
 - [x] B08. Planificador JSON integrado al flujo Kotlin: `AiBrain.planTask` genera DAG y `AutonomousTaskRunner` valida dependencias, ejecuta pasos y propaga resultados. El motor Python equivalente permanece disponible para pruebas.
-- [ ] B09. Ciclo completo planificar → ejecutar → observar → reparar → verificar para tareas multipaso. El DAG Kotlin ya propaga salidas, omite dependientes fallidos y no declara éxito parcial; falta reparación automática de pasos fallidos y replanificación.
+- [ ] B09. Ciclo completo planificar → ejecutar → observar → reparar → verificar para tareas multipaso. El DAG propaga salidas, reintenta pasos y omite dependientes fallidos; faltan reparación del código/plan y replanificación contextual.
 - [ ] B10. Catálogo tipado de herramientas nativas Kotlin con contratos uniformes y registro dinámico.
 - [ ] B11. Integración MCP opcional para herramientas externas; todavía no implementada.
 - [x] B12. Pruebas unitarias Python añadidas y ejecutadas correctamente en GitHub Actions; prueba instrumentada Android añadida, pendiente de ejecución en emulador.
-- [ ] B13. CI compila APK y publica artefacto. En el run `52181118589` (commit `9f609855`) `android-debug` y `python-tests` pasaron y publicaron el APK; el job instrumentado sigue ejecutándose.
+- [x] B13. CI compila APK debug y publica artefacto. En el run `52181912960` (commit `e8a10e30`), `android-debug` y `python-tests` pasaron; el job instrumentado estaba en ejecución al último sondeo. La APK debug se produjo, pero aún no se declara validación completa.
 - [ ] B14. Auditoría de permisos, confirmación de acciones externas/irreversibles y registro de operaciones.
 - [ ] B15. Unificar `assets/python` y `src/main/python`.
 - [ ] B16. Verificar catálogo de modelos Gemini y fallback.
@@ -55,6 +55,7 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [ ] B24. Federación multi-IA: conectores configurables por proveedor, protocolos compatibles, selección por tarea, traspaso de contexto y verificación cruzada.
 - [ ] B25. MCP cliente real, descubrimiento de servidores/herramientas y permisos por servidor.
 - [ ] B26. Navegador automatizado con sesiones, control de descargas, formularios y seguimiento de estado; el lector web actual solo extrae texto HTTP.
+- [ ] B27. Detector de complejidad para enrutar tareas compuestas al DAG sin depender de frases literales. Se amplía en el commit siguiente y se prueba con casos positivos/negativos.
 
 ## C. Evidencia CI
 
@@ -86,3 +87,22 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - La validación AST y la allowlist son defensa en profundidad, no un aislamiento fuerte. Chaquopy ejecuta Python dentro del proceso de la app. Para código no confiable se requiere aislamiento en otro proceso o en un servicio remoto con límites reales.
 - El runtime no debe entregar a las habilidades generadas acceso directo a Android, SMS, llamadas, archivos privados o credenciales. Las acciones sensibles deben pasar por herramientas Kotlin con permisos explícitos.
 - El objetivo de autonomía es que el agente busque alternativas, construya herramientas, pruebe, corrija y verifique; no que ignore consentimiento, seguridad o controles de los servicios externos.
+
+
+## G. Requisitos de autonomía completa — brechas verificadas
+
+El estado actual es un prototipo funcional con ejecución de habilidades y planes DAG, no un agente universal terminado. Para cerrar la brecha se exige implementar y probar, sin marcar como terminado por documentación:
+
+- [ ] Enrutamiento general de tareas complejas al planificador, con detección semántica y fallback cuando el JSON del plan sea inválido.
+- [ ] Persistencia de tareas/planes/pasos y recuperación tras cierre forzado, reinicio o pérdida de red.
+- [ ] Reparación de pasos fallidos: conservar error y evidencia, generar corrección acotada, revalidar y reejecutar; si no funciona, replanificar el DAG.
+- [ ] Catálogo de herramientas tipado y dinámico: JSON Schema de entrada/salida, capacidades, timeout, cancelación, idempotencia, permisos y auditoría.
+- [ ] Navegación interactiva real basada en Android WebView o motor compatible: sesiones, navegación, formularios, clics, descargas, extracción y recuperación ante errores. No simular interacción mediante HTTP.
+- [ ] Descubrimiento de proveedores/servicios para capacidades ausentes (imagen, audio, vídeo, documentos, búsqueda, traducción, etc.), adaptadores intercambiables y comprobación de disponibilidad/coste/cuotas.
+- [ ] Federación multi-IA por API cuando exista y por interfaz web cuando esté permitido; protocolo común de mensajes/contexto, delegación, timeout, resultados tipados y verificación cruzada. No asumir que cualquier web permite automatización ni evadir CAPTCHA/controles.
+- [ ] Cliente MCP con transportes soportados, descubrimiento, negociación de capacidades, permisos y registro de servidores confiables.
+- [ ] Memoria de estrategias: registrar qué herramienta/servicio funcionó, para qué clase de tarea, versión, limitaciones y fecha de verificación.
+- [ ] Seguridad de ejecución: eliminar el supuesto de que AST es sandbox; aislar código generado y pasar todas las operaciones externas por herramientas host con permisos explícitos.
+- [ ] Pruebas de contrato, integración, instrumentación y dispositivo físico; medir latencia, consumo, tamaño APK, reanudación y comportamiento offline.
+
+Criterio transversal: el agente debe persistir en buscar alternativas razonables y comunicar bloqueos externos reales. No debe afirmar que completó una acción que no verificó. Las acciones irreversibles, financieras, de mensajería o con datos privados requieren autorización específica y trazabilidad.

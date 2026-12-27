@@ -1079,14 +1079,8 @@ class AgentBridge(
         }
     }
 
-    private fun requiresMultiStepPlan(lower: String): Boolean {
-        val indicators = listOf(
-            "investiga y", "busca y", "compara", "analiza y", "averigua y",
-            "prepara un informe", "elabora un informe", "planifica y",
-            "paso a paso", "varias fuentes", "cruza la información",
-        )
-        return indicators.any { lower.contains(it) }
-    }
+    private fun requiresMultiStepPlan(lower: String): Boolean =
+        TaskComplexityDetector.requiresPlan(lower)
 
     private fun fastLocalRoute(userText: String, lower: String): AgentPlanDecision? {
         // Explicit URL -> read page directly
