@@ -50,13 +50,17 @@ class TaskEngineTests(unittest.TestCase):
         self.assertEqual(result["steps"][1]["status"], "skipped")
 
     def test_retry_is_bounded(self):
-        attempts = {"n": 0}
+        attempts = {"search": 0, "summary": 0}
         def executor(name, payload, dependencies):
-            attempts["n"] += 1
-            return {"ok": attempts["n"] == 2, "result": "ok"}
+            if name == "web.search":
+                attempts["search"] += 1
+                return {"ok": attempts["search"] == 2, "result": {"url": "https://example.test"}}
+            attempts["summary"] += 1
+            return {"ok": True, "result": "summary"}
         result = execute_plan(self.plan, executor)
         self.assertTrue(result["ok"])
-        self.assertEqual(attempts["n"], 3)  # first step retries once; dependent runs once
+        self.assertEqual(attempts["search"], 2)  # first attempt fails; one retry succeeds
+        self.assertEqual(attempts["summary"], 1)  # dependent step executes once
 
 
 if __name__ == "__main__":
