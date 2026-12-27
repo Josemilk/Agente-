@@ -33,6 +33,17 @@ class SkillRuntimeTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["result"], 9.0)
 
+    def test_unbounded_while_loop_is_rejected(self):
+        result = validate_code("def ejecutar(entrada):\\n    while True:\\n        pass")
+        self.assertFalse(result["ok"])
+        self.assertIn("while", result["error"].lower())
+
+    def test_range_iteration_limit_is_enforced(self):
+        code = "def ejecutar(entrada):\\n    return list(range(10001))"
+        result = json.loads(validate_and_run(code, "{}"))
+        self.assertFalse(result["ok"])
+        self.assertIn("10000", result["error"])
+
     def test_dangerous_import_is_rejected(self):
         result = validate_code("import os\ndef ejecutar(entrada):\n    return 1")
         self.assertFalse(result["ok"])
