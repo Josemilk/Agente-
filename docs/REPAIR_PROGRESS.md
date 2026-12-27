@@ -21,11 +21,11 @@ Este documento es la lista maestra. Marcar como DONE únicamente después de eje
 - [ ] A15. No se ha confirmado en este cambio una compilación completa de APK ni una ejecución en dispositivo.
 
 ## B. Implementaciones y mejoras sugeridas
-- [x] B01. Integrar Chaquopy 17.2.0 con CPython 3.13 y ABI arm64-v8a/x86_64.
+- [x] B01. Integrar Chaquopy 17.2.0 con CPython 3.11 y ABI arm64-v8a/armeabi-v7a/x86_64/x86.
 - [x] B02. Añadir núcleo Python con validación AST, allowlist de imports, entrada/salida JSON y errores estructurados.
 - [x] B03. Añadido inicializador Kotlin `Python.start(AndroidPlatform(...))` y adaptador Chaquopy.
-- [ ] B04. Conectar el ejecutor Python al flujo real de creación de herramientas.
-- [ ] B05. Ejecutar una prueba funcional antes de promocionar una herramienta a habilidades.
+- [ ] B04. Conectar el ejecutor Python al flujo real de creación de herramientas de `AgentBridge`.
+- [ ] B05. Ejecutar una prueba funcional antes de promocionar una herramienta en el flujo principal (el camino legado ya realiza smoke test).
 - [ ] B06. Ejecutar habilidades existentes y pasar sus resultados observados al planificador/LLM.
 - [x] B07 (parcial). Persistencia en `filesDir/agent_skills`, instalación y ejecución por nombre; faltan manifiestos/versionado y conexión al flujo principal de AgentBridge.
 - [ ] B08. Implementar planificador JSON con pasos, dependencias, entradas/salidas y estado por paso.
