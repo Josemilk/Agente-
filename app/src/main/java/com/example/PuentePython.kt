@@ -78,7 +78,7 @@ object PuentePython {
         val ecosystem = com.example.bridge.DeviceEcosystemController(appContext)
         val projectBuilder = com.example.bridge.AndroidProjectBuilder(appContext, workspace, brain)
         val cloudCompiler = com.example.bridge.ApkCloudCompiler(appContext)
-        return AgentBridge(db.agentDao(), workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler)
+        return AgentBridge(db.agentDao(), workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, requireNotNull(pythonRuntime))
     }
 
     fun esSolicitudPermiso(respuesta: String): Boolean =
