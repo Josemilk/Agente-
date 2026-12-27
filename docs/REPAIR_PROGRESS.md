@@ -6,7 +6,7 @@ Este documento es la lista maestra. Marcar como DONE únicamente después de eje
 ## A. Defectos confirmados en el código base
 - [x] A01. No había plugin ni runtime Chaquopy en Gradle.
 - [x] A02. `PuentePython.iniciar()` solo guardaba el Context; no iniciaba CPython.
-- [ ] A03. El generador de habilidades no ejecutaba el código generado.
+- [ ] A03. El flujo principal `AgentBridge` genera herramientas sin ejecutarlas; el puente legado `PuentePython.enviarMensaje` ya prueba candidatos, pero no es el flujo usado por el chat principal.
 - [ ] A04. La validación Kotlin comprobaba paréntesis y presencia textual de `def ejecutar`, no ejecución real.
 - [ ] A05. El probador Python solo parseaba AST y comprobaba una lista pequeña de nombres; no ejecutaba pruebas.
 - [ ] A06. La ruta PROPOSE_TOOL detectaba una habilidad existente, pero respondía con el LLM en vez de invocar el archivo Python.
@@ -40,7 +40,19 @@ Este documento es la lista maestra. Marcar como DONE únicamente después de eje
 - [ ] B17. Probar en Android real: arranque Python, crear skill, ejecutar, fallo intencional, reparar y re-ejecutar.
 - [ ] B18. Medir tamaño APK, memoria, tiempo límite, cancelación y comportamiento sin conexión.
 
-## Progreso de esta rama\n- Rama: `feat/autonomous-python-runtime`\n- Último cambio: motor CPython integrado, API de instalación/ejecución persistente, pruebas unitarias Python y workflow de CI.\n- Estado CI: aún no hay ejecución visible confirmada; no afirmar que la APK compila hasta revisar Actions.\n- Integración pendiente crítica: `AgentBridge.processUserOrder` sigue usando el flujo Kotlin anterior; la ruta `PROPOSE_TOOL` todavía no llama al nuevo ejecutor. El adaptador se expone por `PuentePython`, pero no está conectado al orquestador principal.\n\n## C. Criterios de aceptación (no marcar completo por generar archivos)
+## Progreso de esta rama
+- Rama: `feat/autonomous-python-runtime`
+- Último cambio: motor CPython integrado, API de instalación/ejecución persistente, pruebas unitarias Python y workflow de CI.
+- Estado CI: aún no hay ejecución visible confirmada; no afirmar que la APK compila hasta revisar Actions.
+- Integración pendiente crítica: `AgentBridge.processUserOrder` sigue usando el flujo Kotlin anterior; la ruta `PROPOSE_TOOL` todavía no llama al nuevo ejecutor. El adaptador se expone por `PuentePython`, pero no está conectado al orquestador principal.
+
+## Progreso de esta rama
+- Rama: `feat/autonomous-python-runtime`
+- Implementado: plugin Chaquopy 17.2.0, CPython 3.11, adaptador Kotlin, almacenamiento privado de skills, ejecución Python, pruebas unitarias y workflow CI.
+- CI: todavía no hay ejecución confirmada; no afirmar que la APK compila hasta revisar GitHub Actions.
+- Integración pendiente crítica: `AgentBridge.processUserOrder` sigue usando el flujo anterior; `PROPOSE_TOOL` aún no invoca el runtime nuevo. El adaptador se expone mediante `PuentePython`, pero el chat principal aún no está conectado.
+
+## C. Criterios de aceptación (no marcar completo por generar archivos)
 1. La APK compila desde un checkout limpio en GitHub Actions.
 2. CPython arranca desde Kotlin y devuelve versión/implementación reales.
 3. Una habilidad creada se ejecuta y devuelve un resultado verificable.
