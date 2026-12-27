@@ -418,9 +418,48 @@ class AgentBridge(
                             .put("prompt", userText)
                             .put("attachment_name", attachmentName ?: "")
                             .put("attachment_content", attachmentContent ?: "")
-                        val execution = JSONObject(withContext(Dispatchers.IO) { runtime.executeSkill(rawName, input.toString()) })
+                        var execution = JSONObject(withContext(Dispatchers.IO) { runtime.executeSkill(rawName, input.toString()) })
                         if (!execution.optBoolean("ok", false)) {
-                            saveErrorReply("La ejecución real de $rawName falló: ${execution.optString("error", "error desconocido")}", onLiveChange)
+                            val firstError = execution.optString("error", "error desconocido")
+                            emitActivity(PipelineStage.TALLER, "Falló $rawName ($firstError). Intentando reparar la habilidad…", LiveStatusLevel.WORKSHOP)
+                            onLiveChange(PipelineStage.TALLER, "Autorreparando $rawName…", LiveStatusLevel.WORKSHOP)
+                            val blocked = workspace.readBlockedRules()
+                            val repairedCode = brain.generatePythonToolCode(
+                                toolName = rawName,
+                                description = "Repara la habilidad existente para resolver esta petición: $userText",
+                                webContext = "",
+                                blockedRules = blocked,
+                                previousError = firstError,
+                                previousCode = skillCode,
+                            )
+                            val staticCheck = tools.validarCodigoPython(repairedCode, blocked)
+                            val testResult = if (staticCheck.first) {
+                                runCatching {
+                                    JSONObject(withContext(Dispatchers.IO) {
+                                        runtime.validateAndRun(repairedCode, input.toString())
+                                    })
+                                }.getOrNull()
+                            } else null
+                            if (staticCheck.first && testResult?.optBoolean("ok", false) == true) {
+                                withContext(Dispatchers.IO) { runtime.installSkill(rawName, repairedCode) }
+                                val saved = workspace.saveFile(existingSkill, repairedCode)
+                                if (saved.isFailure) {
+                                    withContext(Dispatchers.IO) { runtime.installSkill(rawName, skillCode) }
+                                    saveErrorReply("La reparación pasó la prueba, pero no pude guardar el archivo: ${saved.exceptionOrNull()?.localizedMessage}", onLiveChange)
+                                    return
+                                }
+                                execution = JSONObject(withContext(Dispatchers.IO) {
+                                    runtime.executeSkill(rawName, input.toString())
+                                })
+                            } else {
+                                val repairError = testResult?.optString("error")?.takeIf { it.isNotBlank() }
+                                    ?: staticCheck.second
+                                saveErrorReply("La ejecución de $rawName falló y la autorreparación no superó las pruebas: $repairError", onLiveChange)
+                                return
+                            }
+                        }
+                        if (!execution.optBoolean("ok", false)) {
+                            saveErrorReply("La habilidad $rawName sigue fallando después de la autorreparación: ${execution.optString("error", "error desconocido")}", onLiveChange)
                             return
                         }
                         val observedOutput = execution.opt("result")?.toString().orEmpty()
