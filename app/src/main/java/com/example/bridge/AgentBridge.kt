@@ -21,6 +21,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "AgentBridge"
 
@@ -408,7 +409,7 @@ class AgentBridge(
                             saveErrorReply("No pude leer la habilidad $existingSkill.", onLiveChange)
                             return
                         }
-                        val installed = runCatching { runtime.installSkill(rawName, skillCode) }
+                        val installed = runCatching { withContext(Dispatchers.IO) { runtime.installSkill(rawName, skillCode) } }
                         if (installed.isFailure) {
                             saveErrorReply("La habilidad $rawName no pasó la validación de instalación: ${installed.exceptionOrNull()?.localizedMessage}", onLiveChange)
                             return
@@ -417,7 +418,7 @@ class AgentBridge(
                             .put("prompt", userText)
                             .put("attachment_name", attachmentName ?: "")
                             .put("attachment_content", attachmentContent ?: "")
-                        val execution = JSONObject(runtime.executeSkill(rawName, input.toString()))
+                        val execution = JSONObject(withContext(Dispatchers.IO) { runtime.executeSkill(rawName, input.toString()) })
                         if (!execution.optBoolean("ok", false)) {
                             saveErrorReply("La ejecución real de $rawName falló: ${execution.optString("error", "error desconocido")}", onLiveChange)
                             return
@@ -545,7 +546,7 @@ class AgentBridge(
                 if (!staticCheck.first) {
                     note = staticCheck.second
                 } else {
-                    val execution = runCatching { JSONObject(runtime.validateAndRun(code, smokeInput)) }.getOrNull()
+                    val execution = runCatching { JSONObject(withContext(Dispatchers.IO) { runtime.validateAndRun(code, smokeInput) }) }.getOrNull()
                     ok = execution?.optBoolean("ok", false) == true
                     note = if (ok) {
                         "Prueba de ejecución real superada: ${execution?.opt("result")}"
@@ -678,8 +679,10 @@ class AgentBridge(
         val result = workspace.promoteWorkshopToolToSkills(approval.toolName)
         result.onSuccess { promoted ->
             val runtimeInstall = runCatching {
-                requireNotNull(pythonRuntime) { "Chaquopy no está disponible." }
-                    .installSkill(promoted.name, promoted.content)
+                withContext(Dispatchers.IO) {
+                    requireNotNull(pythonRuntime) { "Chaquopy no está disponible." }
+                        .installSkill(promoted.name, promoted.content)
+                }
             }
             if (runtimeInstall.isFailure) {
                 saveErrorReply("La habilidad quedó en el espacio de trabajo, pero no se pudo instalar en el registro ejecutable: ${runtimeInstall.exceptionOrNull()?.localizedMessage}", onLiveChange)
