@@ -63,6 +63,14 @@ class _Validator(ast.NodeVisitor):
             self.errors.append("Llamada no permitida: " + node.func.id)
         self.generic_visit(node)
 
+    def visit_While(self, node: ast.While) -> None:
+        self.errors.append("Los bucles while no están permitidos en habilidades generadas.")
+        self.generic_visit(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self.errors.append("Las funciones async no están permitidas en este runtime.")
+        self.generic_visit(node)
+
 
 def validate_code(code: str) -> dict[str, Any]:
     if not isinstance(code, str) or not code.strip():
@@ -91,13 +99,23 @@ def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
     return _builtins.__import__(name, globals, locals, fromlist, level)
 
 
+def _safe_range(*args):
+    values = range(*args)
+    try:
+        if len(values) > 10_000:
+            raise SkillError("range supera el límite de 10000 iteraciones.")
+    except OverflowError as exc:
+        raise SkillError("range supera el límite permitido.") from exc
+    return values
+
+
 def _limited_builtins() -> dict[str, Any]:
     return {
         '__import__': _safe_import,
         "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict,
         "enumerate": enumerate, "filter": filter, "float": float, "int": int,
         "isinstance": isinstance, "len": len, "list": list, "map": map,
-        "max": max, "min": min, "print": print, "range": range, "repr": repr,
+        "max": max, "min": min, "print": print, "range": _safe_range, "repr": repr,
         "reversed": reversed, "round": round, "set": set, "sorted": sorted,
         "str": str, "sum": sum, "tuple": tuple, "type": type, "zip": zip,
         "Exception": Exception, "ValueError": ValueError, "TypeError": TypeError,
