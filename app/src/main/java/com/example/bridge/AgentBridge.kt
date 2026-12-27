@@ -1,5 +1,8 @@
 package com.example.bridge
 
+import com.example.PythonSkillRuntime
+import org.json.JSONObject
+
 import android.util.Log
 import com.example.data.ActivityLogEntity
 import com.example.data.AgentDao
@@ -32,6 +35,7 @@ class AgentBridge(
     val ecosystem: DeviceEcosystemController? = null,
     val projectBuilder: AndroidProjectBuilder? = null,
     val cloudCompiler: ApkCloudCompiler? = null,
+    private val pythonRuntime: PythonSkillRuntime? = null,
 ) {
 
     suspend fun emitActivity(
@@ -393,17 +397,42 @@ class AgentBridge(
                     // If a learned skill matches, fulfill the user's request directly in clean Spanish (never dump raw Python code)
                     val existingSkill = available.firstOrNull { it.endsWith("/$rawName") }
                     if (existingSkill != null) {
-                        emitActivity(PipelineStage.HABILIDADES, "Ejecutando $existingSkill", LiveStatusLevel.OK)
-                        val prompt = buildString {
-                            appendLine("Responde de forma clara y directa en español a la petición del usuario (no muestres código):")
-                            appendLine(userText)
-                            if (!attachmentContent.isNullOrBlank()) {
-                                appendLine("Archivo adjunto:\n${attachmentContent.take(2500)}")
-                            }
+                        val runtime = pythonRuntime
+                        if (runtime == null) {
+                            saveErrorReply("El motor Python no está disponible; no voy a fingir que ejecuté $rawName.", onLiveChange)
+                            return
                         }
+                        emitActivity(PipelineStage.HABILIDADES, "Preparando ejecución real de $existingSkill", LiveStatusLevel.THINKING)
+                        val skillCode = workspace.readFile(existingSkill)
+                        if (skillCode.isNullOrBlank()) {
+                            saveErrorReply("No pude leer la habilidad $existingSkill.", onLiveChange)
+                            return
+                        }
+                        val installed = runCatching { runtime.installSkill(rawName, skillCode) }
+                        if (installed.isFailure) {
+                            saveErrorReply("La habilidad $rawName no pasó la validación de instalación: ${installed.exceptionOrNull()?.localizedMessage}", onLiveChange)
+                            return
+                        }
+                        val input = JSONObject()
+                            .put("prompt", userText)
+                            .put("attachment_name", attachmentName ?: "")
+                            .put("attachment_content", attachmentContent ?: "")
+                        val execution = JSONObject(runtime.executeSkill(rawName, input.toString()))
+                        if (!execution.optBoolean("ok", false)) {
+                            saveErrorReply("La ejecución real de $rawName falló: ${execution.optString("error", "error desconocido")}", onLiveChange)
+                            return
+                        }
+                        val observedOutput = execution.opt("result")?.toString().orEmpty()
+                        emitActivity(PipelineStage.HABILIDADES, "$rawName ejecutada correctamente; resultado recibido", LiveStatusLevel.OK)
                         streamAndSaveAgentReply(
-                            prompt = prompt,
-                            toolBadge = null,
+                            prompt = buildString {
+                                appendLine("La herramienta Python $rawName se ejecutó realmente.")
+                                appendLine("Petición original: $userText")
+                                appendLine("Resultado observado de la herramienta (no inventes datos que no aparezcan aquí):")
+                                appendLine(observedOutput.take(6000))
+                                appendLine("Explica el resultado al usuario en español y señala cualquier limitación.")
+                            },
+                            toolBadge = "Python · $rawName",
                             agentSpec = agentSpec,
                             chatTurns = cleanTurns,
                             savedMemoriesText = savedMemoriesText,
