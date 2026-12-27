@@ -395,7 +395,7 @@ class AgentBridge(
                         .let { if (it.endsWith(".py")) it else "$it.py" }
 
                     // If a learned skill matches, fulfill the user's request directly in clean Spanish (never dump raw Python code)
-                    val existingSkill = available.firstOrNull { it.endsWith("/$rawName") }
+                    val existingSkill = available.firstOrNull { it.startsWith("habilidades/") && it.endsWith("/$rawName") }
                     if (existingSkill != null) {
                         val runtime = pythonRuntime
                         if (runtime == null) {
