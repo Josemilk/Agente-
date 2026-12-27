@@ -350,9 +350,75 @@ class AgentBridge(
             if (requiresMultiStepPlan(lower)) {
                 emitActivity(PipelineStage.PLANIFICADOR, "Construyendo plan multipaso verificable", LiveStatusLevel.THINKING)
                 val taskPlan = brain.planTask(userText, available, attachmentContent)
-                val allowed = setOf("web_search", "read_url", "calculate", "reason")
+                val allowed = setOf("web_search", "read_url", "calculate", "reason", "create_skill", "run_skill")
                 val execution = AutonomousTaskRunner().execute(taskPlan, allowed) { toolName, input, dependencyOutputs ->
                     when (toolName) {
+                        "create_skill" -> {
+                            val runtime = pythonRuntime
+                            if (runtime == null) {
+                                JSONObject().put("ok", false).put("error", "El runtime Python no está disponible.")
+                            } else {
+                                val requestedName = input.optString("name").ifBlank { "habilidad_generada" }
+                                val safeName = requestedName.lowercase().removeSuffix(".py")
+                                    .replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(64)
+                                    .ifBlank { "habilidad_generada" }
+                                val description = input.optString("description").ifBlank { userText }
+                                val generated = brain.generatePythonToolCode(
+                                    toolName = "$safeName.py",
+                                    description = description,
+                                    webContext = dependencyOutputs.toString().take(3000),
+                                )
+                                val staticCheck = tools.validarCodigoPython(generated)
+                                if (!staticCheck.first) {
+                                    JSONObject().put("ok", false).put("error", "La habilidad generada no pasó la validación: " + staticCheck.second)
+                                } else {
+                                    val sampleInput = JSONObject()
+                                        .put("prompt", description)
+                                        .put("attachment_name", attachmentName.orEmpty())
+                                        .put("attachment_content", attachmentContent.orEmpty().take(3000))
+                                    val test = JSONObject(withContext(Dispatchers.IO) {
+                                        runtime.validateAndRun(generated, sampleInput.toString())
+                                    })
+                                    if (!test.optBoolean("ok")) {
+                                        JSONObject().put("ok", false).put("error", "La prueba funcional falló: " + test.optString("error"))
+                                    } else {
+                                        val saved = workspace.saveFile("habilidades/$safeName.py", generated)
+                                        if (saved.isFailure) {
+                                            JSONObject().put("ok", false).put("error", "No se pudo guardar la habilidad: " + saved.exceptionOrNull()?.message)
+                                        } else {
+                                            val installed = withContext(Dispatchers.IO) { runtime.installSkill("$safeName.py", generated) }
+                                            JSONObject().put("ok", true).put("result", JSONObject()
+                                                .put("name", safeName)
+                                                .put("installed_file", installed)
+                                                .put("test_result", test.opt("result")))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "run_skill" -> {
+                            val runtime = pythonRuntime
+                            if (runtime == null) {
+                                JSONObject().put("ok", false).put("error", "El runtime Python no está disponible.")
+                            } else {
+                                val skillName = input.optString("name").lowercase().removeSuffix(".py")
+                                    .replace(Regex("[^a-z0-9_]+"), "_").trim('_')
+                                if (skillName.isBlank()) {
+                                    JSONObject().put("ok", false).put("error", "Falta el nombre de la habilidad.")
+                                } else {
+                                    val skillInput = JSONObject()
+                                        .put("prompt", input.optString("prompt").ifBlank { userText })
+                                        .put("attachment_name", attachmentName.orEmpty())
+                                        .put("attachment_content", attachmentContent.orEmpty().take(3000))
+                                    val result = executeSkillWithNativeTools("$skillName.py", skillInput)
+                                    if (result.optBoolean("ok")) {
+                                        JSONObject().put("ok", true).put("result", result.opt("result"))
+                                    } else {
+                                        JSONObject().put("ok", false).put("error", result.optString("error", "La habilidad no completó su ejecución."))
+                                    }
+                                }
+                            }
+                        }
                         "web_search" -> {
                             val result = tools.buscarInternet(input.optString("query").ifBlank { userText })
                             JSONObject().put("ok", result.success).put("result", result.output)

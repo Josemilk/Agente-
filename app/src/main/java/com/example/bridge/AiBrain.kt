@@ -272,16 +272,30 @@ class AiBrain {
         availableTools: List<String>,
         attachmentContext: String? = null,
     ): JSONObject {
-        val toolList = listOf("web_search", "read_url", "calculate", "reason")
+        val nativeTools = buildList {
+            if (availableTools.any { it.endsWith("buscar_internet.py") }) add("web_search")
+            if (availableTools.any { it.endsWith("leer_pagina.py") }) add("read_url")
+            add("calculate")
+            add("reason")
+            add("create_skill")
+            add("run_skill")
+        }.distinct()
+        val installedSkills = availableTools
+            .filter { it.startsWith("habilidades/") && it.endsWith(".py") && !it.endsWith("__init__.py") }
+            .map { it.substringAfterLast('/').removeSuffix(".py") }
         val prompt = buildString {
             appendLine("Diseña un plan ejecutable en JSON para cumplir el objetivo del usuario.")
             appendLine("Devuelve exclusivamente un objeto JSON con schema_version=1, objective y steps.")
             appendLine("Cada step: id, tool, input (objeto), depends_on (array de IDs), max_attempts (1..3).")
             appendLine("Máximo 20 pasos. IDs únicos. No inventes herramientas.")
-            appendLine("Herramientas disponibles: " + toolList.joinToString(", "))
+            appendLine("Herramientas realmente registradas: " + nativeTools.joinToString(", "))
             appendLine("web_search input: {query:string}; read_url input: {url:string}; calculate input: {expression:string}; reason input: {prompt:string}.")
+            appendLine("create_skill input: {name:string, description:string}; genera, prueba e instala una habilidad Python.")
+            appendLine("run_skill input: {name:string, prompt:string}; ejecuta una habilidad instalada y devuelve resultados observados.")
+            appendLine("Habilidades ya instaladas: " + if (installedSkills.isEmpty()) "(ninguna)" else installedSkills.joinToString(", "))
+            appendLine("Si falta una capacidad técnica, crea una habilidad con create_skill y después ejecútala con run_skill.")
             appendLine("Los pasos dependientes reciben los resultados anteriores como dependency_outputs.")
-            appendLine("No propongas acciones externas irreversibles ni herramientas que no estén en la lista.")
+            appendLine("No inventes herramientas ni declares una habilidad creada sin ejecutarla y probarla.")
             if (!attachmentContext.isNullOrBlank()) appendLine("Contexto adjunto: " + attachmentContext.take(2500))
             appendLine("Objetivo: " + objective)
             appendLine("""Ejemplo: {"schema_version":1,"objective":"investigar","steps":[{"id":"buscar","tool":"web_search","input":{"query":"tema"},"depends_on":[],"max_attempts":2},{"id":"analizar","tool":"reason","input":{"prompt":"Analiza los resultados"},"depends_on":["buscar"],"max_attempts":1}]}""")
