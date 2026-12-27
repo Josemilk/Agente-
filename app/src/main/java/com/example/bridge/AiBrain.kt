@@ -350,7 +350,8 @@ class AiBrain {
     ): String {
         val prompt = buildString {
             appendLine("Escribe SOLO código Python válido, sin explicación y sin marcas ``` para el módulo: $toolName")
-            appendLine("Define una función `def ejecutar(entrada: str) -> str:` que realice esto: $description")
+            appendLine("Define una función `def ejecutar(entrada: dict) -> object:` que realice esto: $description
+            appendLine("La función recibe un diccionario JSON con `prompt`, `attachment_name` y `attachment_content` (pueden estar vacíos). Devuelve un resultado JSON serializable (str, número, lista o dict). No afirmes haber hecho acciones que no ejecutaste; si falta acceso/API/credenciales, devuelve un error estructurado explicando qué falta.")")
             if (blockedRules.isNotEmpty()) {
                 appendLine("Filtros activos (NO uses ninguno de estos módulos o llamadas): ${blockedRules.joinToString(", ")}.")
             }
