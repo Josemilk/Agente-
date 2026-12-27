@@ -347,6 +347,58 @@ class AgentBridge(
             // Instant local routing avoids a slow extra LLM round-trip for normal chat, math, URLs, and searches
             val localRoute = fastLocalRoute(userText, lower)
             val available = if (localRoute == null) workspace.listAvailableToolsAndSkills() else emptyList()
+            if (requiresMultiStepPlan(lower)) {
+                emitActivity(PipelineStage.PLANIFICADOR, "Construyendo plan multipaso verificable", LiveStatusLevel.THINKING)
+                val taskPlan = brain.planTask(userText, available, attachmentContent)
+                val allowed = setOf("web_search", "read_url", "calculate", "reason")
+                val execution = AutonomousTaskRunner().execute(taskPlan, allowed) { toolName, input, dependencyOutputs ->
+                    when (toolName) {
+                        "web_search" -> {
+                            val result = tools.buscarInternet(input.optString("query").ifBlank { userText })
+                            JSONObject().put("ok", result.success).put("result", result.output)
+                        }
+                        "read_url" -> {
+                            val result = tools.leerPaginaWeb(input.optString("url"))
+                            JSONObject().put("ok", result.success).put("result", result.output)
+                        }
+                        "calculate" -> {
+                            val result = tools.calculadora(input.optString("expression"))
+                            JSONObject().put("ok", result.success).put("result", result.output)
+                        }
+                        "reason" -> {
+                            val context = buildString {
+                                appendLine(input.optString("prompt"))
+                                appendLine("Resultados de pasos anteriores:")
+                                appendLine(dependencyOutputs.toString().take(10000))
+                            }
+                            val answer = brain.streamReply(context) { }
+                            JSONObject().put("ok", answer.isNotBlank()).put("result", answer)
+                        }
+                        else -> JSONObject().put("ok", false).put("error", "Herramienta no registrada.")
+                    }
+                }
+                emitActivity(
+                    PipelineStage.HERRAMIENTAS,
+                    "Plan multipaso " + if (execution.optBoolean("ok")) "completado" else "finalizado con incidencias",
+                    if (execution.optBoolean("ok")) LiveStatusLevel.OK else LiveStatusLevel.WORKSHOP,
+                )
+                streamAndSaveAgentReply(
+                    prompt = buildString {
+                        appendLine("Objetivo del usuario: " + userText)
+                        appendLine("Ejecución real del plan (JSON):")
+                        appendLine(execution.toString().take(14000))
+                        appendLine("Explica qué se completó y qué falló. Usa exclusivamente resultados observados. No afirmes éxito global si ok=false.")
+                    },
+                    toolBadge = "Plan autónomo · " + execution.optString("stage"),
+                    agentSpec = agentSpec,
+                    chatTurns = cleanTurns,
+                    savedMemoriesText = savedMemoriesText,
+                    onStreamingText = onStreamingText,
+                    onLiveChange = onLiveChange,
+                )
+                return
+            }
+
             val plan = localRoute ?: brain.planOrder(userText, available, attachmentContent, agentSpec, recentHistory)
 
             when (plan.action) {
@@ -956,6 +1008,15 @@ class AgentBridge(
             )
             emitActivity(PipelineStage.HABILIDADES, "Guardado en memoria: ${fact.second.take(60)}", LiveStatusLevel.OK)
         }
+    }
+
+    private fun requiresMultiStepPlan(lower: String): Boolean {
+        val indicators = listOf(
+            "investiga y", "busca y", "compara", "analiza y", "averigua y",
+            "prepara un informe", "elabora un informe", "planifica y",
+            "paso a paso", "varias fuentes", "cruza la información",
+        )
+        return indicators.any { lower.contains(it) }
     }
 
     private fun fastLocalRoute(userText: String, lower: String): AgentPlanDecision? {

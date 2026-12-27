@@ -136,6 +136,19 @@ class AiBrain {
     private val primaryPlanner by lazy { planModel("gemini-4-hydrogen", ThinkingLevel.LOW) }
     private val fallbackPlanner by lazy { planModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL) }
 
+    private fun taskPlanModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = level }
+            },
+        )
+
+    private val taskPlannerPrimary by lazy { taskPlanModel("gemini-4-hydrogen", ThinkingLevel.LOW) }
+    private val taskPlannerFallback by lazy { taskPlanModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL) }
+
     private val imageModelPrimary by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
@@ -252,6 +265,43 @@ class AiBrain {
             suggestedToolDescription = json.optString("suggestedToolDescription", userOrder),
             reason = json.optString("reason", "Analizando solicitud"),
         )
+    }
+
+    suspend fun planTask(
+        objective: String,
+        availableTools: List<String>,
+        attachmentContext: String? = null,
+    ): JSONObject {
+        val toolList = listOf("web_search", "read_url", "calculate", "reason")
+        val prompt = buildString {
+            appendLine("Diseña un plan ejecutable en JSON para cumplir el objetivo del usuario.")
+            appendLine("Devuelve exclusivamente un objeto JSON con schema_version=1, objective y steps.")
+            appendLine("Cada step: id, tool, input (objeto), depends_on (array de IDs), max_attempts (1..3).")
+            appendLine("Máximo 20 pasos. IDs únicos. No inventes herramientas.")
+            appendLine("Herramientas disponibles: " + toolList.joinToString(", "))
+            appendLine("web_search input: {query:string}; read_url input: {url:string}; calculate input: {expression:string}; reason input: {prompt:string}.")
+            appendLine("Los pasos dependientes reciben los resultados anteriores como dependency_outputs.")
+            appendLine("No propongas acciones externas irreversibles ni herramientas que no estén en la lista.")
+            if (!attachmentContext.isNullOrBlank()) appendLine("Contexto adjunto: " + attachmentContext.take(2500))
+            appendLine("Objetivo: " + objective)
+            appendLine("""Ejemplo: {"schema_version":1,"objective":"investigar","steps":[{"id":"buscar","tool":"web_search","input":{"query":"tema"},"depends_on":[],"max_attempts":2},{"id":"analizar","tool":"reason","input":{"prompt":"Analiza los resultados"},"depends_on":["buscar"],"max_attempts":1}]}""")
+        }
+        val raw = runWithFallback(
+            primary = taskPlannerPrimary,
+            fallback = taskPlannerFallback,
+            primaryTimeoutMs = 20_000L,
+            fallbackTimeoutMs = 30_000L,
+        ) { model ->
+            val output = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk -> output.append(chunk.text.orEmpty()) }
+            output.toString()
+        }
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        return JSONObject(cleaned)
     }
 
     suspend fun streamReply(
