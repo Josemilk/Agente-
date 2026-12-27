@@ -358,6 +358,7 @@ class AiBrain {
             appendLine("Escribe SOLO código Python válido, sin explicación y sin marcas ``` para el módulo: $toolName")
             appendLine("Define una función def ejecutar(entrada: dict) -> object que realice esto: $description")
             appendLine("Contrato: recibe un diccionario JSON con prompt, attachment_name y attachment_content. Devuelve un valor JSON serializable. No simules acciones ni afirmes resultados que no hayas obtenido; si faltan API, credenciales o permisos, devuelve un error estructurado.")
+            appendLine("Si necesitas capacidades nativas, devuelve un objeto {\"tool_calls\":[{\"id\":\"paso1\",\"name\":\"web_search\",\"args\":{\"query\":\"...\"}}]}. Herramientas disponibles: web_search(args.query), read_url(args.url), calculate(args.expression). En la siguiente llamada recibirás tool_results con las salidas reales; continúa hasta producir el resultado final. No inventes salidas ni repitas un id ya usado.")
             if (blockedRules.isNotEmpty()) {
                 appendLine("Filtros activos (NO uses ninguno de estos módulos o llamadas): ${blockedRules.joinToString(", ")}.")
             }
