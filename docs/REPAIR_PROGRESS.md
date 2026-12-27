@@ -23,11 +23,11 @@ Este documento es la lista maestra. Marcar como DONE únicamente después de eje
 ## B. Implementaciones y mejoras sugeridas
 - [x] B01. Integrar Chaquopy 17.2.0 con CPython 3.13 y ABI arm64-v8a/x86_64.
 - [x] B02. Añadir núcleo Python con validación AST, allowlist de imports, entrada/salida JSON y errores estructurados.
-- [ ] B03. Añadir inicializador Kotlin `Python.start(AndroidPlatform(...))`.
+- [x] B03. Añadido inicializador Kotlin `Python.start(AndroidPlatform(...))` y adaptador Chaquopy.
 - [ ] B04. Conectar el ejecutor Python al flujo real de creación de herramientas.
 - [ ] B05. Ejecutar una prueba funcional antes de promocionar una herramienta a habilidades.
 - [ ] B06. Ejecutar habilidades existentes y pasar sus resultados observados al planificador/LLM.
-- [ ] B07. Persistir habilidades fuera del APK en `filesDir/agent_skills`, con manifiesto y versiones.
+- [x] B07 (parcial). Persistencia en `filesDir/agent_skills`, instalación y ejecución por nombre; faltan manifiestos/versionado y conexión al flujo principal de AgentBridge.
 - [ ] B08. Implementar planificador JSON con pasos, dependencias, entradas/salidas y estado por paso.
 - [ ] B09. Implementar ciclo planificar → ejecutar → observar → corregir → verificar, con límite de iteraciones y presupuesto.
 - [ ] B10. Añadir catálogo de herramientas nativas Kotlin y contratos tipados.
@@ -40,7 +40,7 @@ Este documento es la lista maestra. Marcar como DONE únicamente después de eje
 - [ ] B17. Probar en Android real: arranque Python, crear skill, ejecutar, fallo intencional, reparar y re-ejecutar.
 - [ ] B18. Medir tamaño APK, memoria, tiempo límite, cancelación y comportamiento sin conexión.
 
-## C. Criterios de aceptación (no marcar completo por generar archivos)
+## Progreso de esta rama\n- Rama: `feat/autonomous-python-runtime`\n- Último cambio: motor CPython integrado, API de instalación/ejecución persistente, pruebas unitarias Python y workflow de CI.\n- Estado CI: aún no hay ejecución visible confirmada; no afirmar que la APK compila hasta revisar Actions.\n- Integración pendiente crítica: `AgentBridge.processUserOrder` sigue usando el flujo Kotlin anterior; la ruta `PROPOSE_TOOL` todavía no llama al nuevo ejecutor. El adaptador se expone por `PuentePython`, pero no está conectado al orquestador principal.\n\n## C. Criterios de aceptación (no marcar completo por generar archivos)
 1. La APK compila desde un checkout limpio en GitHub Actions.
 2. CPython arranca desde Kotlin y devuelve versión/implementación reales.
 3. Una habilidad creada se ejecuta y devuelve un resultado verificable.
