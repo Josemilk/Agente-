@@ -525,27 +525,53 @@ class AgentBridge(
             workspace.saveFile("taller/${approval.toolName}", code)
             onWorkspaceDirty()
 
-            // Step 5: Isolated validation in taller/probador.py using LIVE blocked rules
-            onLiveChange(PipelineStage.PROBADOR, "Probando ${approval.toolName} en espacio aislado…", LiveStatusLevel.WORKSHOP)
-            emitActivity(PipelineStage.PROBADOR, "probador.py validando taller/${approval.toolName} (${liveBlocked.size} filtros)", LiveStatusLevel.WORKSHOP)
-            var (ok, note) = tools.validarCodigoPython(code, liveBlocked)
+            // Step 5: Static policy validation PLUS actual execution in embedded CPython.
+            onLiveChange(PipelineStage.PROBADOR, "Validando y ejecutando prueba real de ${approval.toolName}…", LiveStatusLevel.WORKSHOP)
+            val smokeInput = JSONObject()
+                .put("prompt", "Prueba de humo: devuelve un resultado breve que confirme que la habilidad funciona.")
+                .put("attachment_name", "")
+                .put("attachment_content", "")
+                .toString()
+            var ok = false
+            var note = "El motor Python no está disponible."
+            val runtime = pythonRuntime
+            if (runtime == null) {
+                saveErrorReply("No puedo certificar ${approval.toolName}: Chaquopy no está disponible en AgentBridge.", onLiveChange)
+                return
+            }
 
-            if (!ok) {
-                emitActivity(PipelineStage.PROBADOR, "Fallo detectado ($note). Corrigiendo solo…", LiveStatusLevel.WORKSHOP)
-                onLiveChange(PipelineStage.TALLER, "Corrigiendo taller/${approval.toolName}…", LiveStatusLevel.WORKSHOP)
+            for (attempt in 0..2) {
+                val staticCheck = tools.validarCodigoPython(code, liveBlocked)
+                if (!staticCheck.first) {
+                    note = staticCheck.second
+                } else {
+                    val execution = runCatching { JSONObject(runtime.validateAndRun(code, smokeInput)) }.getOrNull()
+                    ok = execution?.optBoolean("ok", false) == true
+                    note = if (ok) {
+                        "Prueba de ejecución real superada: ${execution?.opt("result")}"
+                    } else {
+                        execution?.optString("error")?.takeIf { it.isNotBlank() }
+                            ?: "El motor Python no devolvió un resultado válido."
+                    }
+                }
+                if (ok || attempt == 2) break
+                emitActivity(PipelineStage.PROBADOR, "Intento ${attempt + 1} falló ($note). Generando corrección…", LiveStatusLevel.WORKSHOP)
+                onLiveChange(PipelineStage.TALLER, "Autocorrigiendo ${approval.toolName}…", LiveStatusLevel.WORKSHOP)
                 code = brain.generatePythonToolCode(
                     toolName = approval.toolName,
                     description = approval.description,
-                    webContext = search.output.take(1200),
+                    webContext = webContext,
                     blockedRules = liveBlocked,
                     previousError = note,
                     previousCode = code,
                 )
                 workspace.saveFile("taller/${approval.toolName}", code)
                 onWorkspaceDirty()
-                val recheck = tools.validarCodigoPython(code, liveBlocked)
-                ok = recheck.first
-                note = recheck.second
+            }
+
+            if (!ok) {
+                saveErrorReply("La habilidad ${approval.toolName} no superó la ejecución real después de 3 intentos. No se instalará ni se marcará como aprendida. Último error: $note", onLiveChange)
+                return
             }
 
             // Step 6: Show created code & ask permission to move to habilidades/
@@ -651,7 +677,15 @@ class AgentBridge(
         dao.updateApprovalStatus(messageId, ApprovalStatus.APPROVED.name)
         val result = workspace.promoteWorkshopToolToSkills(approval.toolName)
         result.onSuccess { promoted ->
-            val msg = "Listo. Moví **${promoted.name}** a `habilidades/`. Ya puedes verla y editarla en la carpeta verde de Inicio."
+            val runtimeInstall = runCatching {
+                requireNotNull(pythonRuntime) { "Chaquopy no está disponible." }
+                    .installSkill(promoted.name, promoted.content)
+            }
+            if (runtimeInstall.isFailure) {
+                saveErrorReply("La habilidad quedó en el espacio de trabajo, pero no se pudo instalar en el registro ejecutable: ${runtimeInstall.exceptionOrNull()?.localizedMessage}", onLiveChange)
+                return@onSuccess
+            }
+            val msg = "Listo. Moví **${promoted.name}** a `habilidades/`, la instalé en el motor Python y quedó disponible para ejecución real."
             onLiveChange(PipelineStage.HABILIDADES, "Nueva habilidad guardada: ${promoted.name}", LiveStatusLevel.OK)
             emitActivity(PipelineStage.HABILIDADES, "Promovido a habilidades/${promoted.name}", LiveStatusLevel.OK)
             dao.insertMessage(
