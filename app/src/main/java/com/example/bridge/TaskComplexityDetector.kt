@@ -22,7 +22,7 @@ internal object TaskComplexityDetector {
     private val actionPattern = Regex(
         "\\b(busca|buscar|investiga|investigar|analiza|analizar|compara|comparar|" +
             "crea|crear|genera|generar|descarga|descargar|instala|instalar|" +
-            "convierte|convertir|traduce|traducir|resume|resumir|verifica|verificar|" +
+            "convierte|conviértelo|convertir|traduce|traducir|resume|resumir|verifica|verificar|" +
             "corrige|corregir|publica|publicar|envía|envia|enviar)\\b"
     )
 
