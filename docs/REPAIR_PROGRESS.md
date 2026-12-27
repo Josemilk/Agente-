@@ -20,6 +20,9 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [ ] A13. El manifiesto incluye permisos de SMS, registro de llamadas, estado telefónico e instalación de APK. Falta auditar necesidad, consentimiento y mínimo privilegio.
 - [ ] A14. Falta verificar todos los IDs de modelos Gemini contra Firebase AI Logic y documentar los fallbacks disponibles.
 - [ ] A15. La compilación Android inicial falló por usar mal la API Java de Chaquopy. Se corrigió a `Python.getInstance().getModule(...)`; falta confirmar una compilación verde posterior.
+- [x] A19. El ViewModel construía AgentBridge directamente y no inyectaba Chaquopy. Corregido: ahora el AgentBridge usado por la aplicación recibe `PythonSkillRuntime`.
+- [x] A20. La habilidad no podía pedir herramientas nativas. Se añadió un protocolo declarativo para `web_search`, `read_url` y `calculate`, con resultados reales devueltos a Python.
+- [x] A21. Las habilidades podían pedir ciclos infinitos con `while` o `range` excesivo. Se rechazan bucles `while` y se limita `range` a 10000 iteraciones; no equivale a sandbox fuerte.
 - [x] A16. El nombre de habilidad se normalizaba de forma distinta al instalar y ejecutar (`.py` se convertía en `_py`). Se corrigió la normalización.
 - [x] A17. El planificador ignoraba la lista de habilidades disponibles. Ahora recibe y muestra las habilidades realmente registradas.
 - [x] A18. El contrato de entrada generado no coincidía con el runtime. Ahora las habilidades reciben un diccionario JSON con `prompt`, `attachment_name` y `attachment_content`.
@@ -44,12 +47,16 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [ ] B16. Verificar catálogo de modelos Gemini y fallback.
 - [ ] B17. Probar en Android real: arranque, creación, ejecución, fallo, reparación y reinicio.
 - [ ] B18. Medir tamaño APK, memoria, tiempos, cancelación y comportamiento sin conexión.
+- [x] B19. Añadido catálogo nativo inicial de herramientas de solo lectura: búsqueda web, lectura de URL y calculadora. Las habilidades pueden encadenarlas mediante `tool_calls` y `tool_results` (máximo 5 ciclos y 8 llamadas).
+- [x] B20. Después de aprobar la promoción de una habilidad, AgentBridge ejecuta automáticamente la petición original y muestra el resultado observado.
+- [x] B21. Añadidos límites básicos de CPU para bucles generados (`while` rechazado y `range` máximo 10000).
 
 ## C. Evidencia CI
 
 - Las pruebas unitarias Python pasaron en varias ejecuciones de GitHub Actions.
 - Una compilación Android anterior falló en `PythonSkillRuntime.kt`: se llamaban métodos estáticos inexistentes `Python.getModule` y `callAttr` en el tipo incorrecto. Se corrigió con la API oficial `Python.getInstance().getModule()`.
-- Las ejecuciones posteriores a esa corrección están pendientes de resultado; no declarar la APK compilada hasta que el job `android-debug` termine correctamente.
+- Las ejecuciones posteriores a esa corrección siguen sin una conclusión verde confirmada; no declarar la APK compilada hasta que el job `android-debug` termine correctamente.
+- Se detectó y corrigió una integración omitida: el ViewModel de producción construía AgentBridge directamente, por lo que no recibía el runtime aunque MainActivity inicializara Chaquopy.
 - Se añadió un artefacto `agente-debug-apk` al workflow.
 - Se añadió job `android-instrumented` para ejecutar el ciclo de vida de una habilidad en un emulador Android.
 
