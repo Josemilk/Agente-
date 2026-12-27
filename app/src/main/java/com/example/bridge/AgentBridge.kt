@@ -726,15 +726,30 @@ class AgentBridge(
                 saveErrorReply("La habilidad quedó en el espacio de trabajo, pero no se pudo instalar en el registro ejecutable: ${runtimeInstall.exceptionOrNull()?.localizedMessage}", onLiveChange)
                 return@onSuccess
             }
-            val msg = "Listo. Moví **${promoted.name}** a `habilidades/`, la instalé en el motor Python y quedó disponible para ejecución real."
-            onLiveChange(PipelineStage.HABILIDADES, "Nueva habilidad guardada: ${promoted.name}", LiveStatusLevel.OK)
-            emitActivity(PipelineStage.HABILIDADES, "Promovido a habilidades/${promoted.name}", LiveStatusLevel.OK)
+            onLiveChange(PipelineStage.HABILIDADES, "Ejecutando la tarea original con ${promoted.name}…", LiveStatusLevel.THINKING)
+            val taskInput = JSONObject()
+                .put("prompt", approval.originalPrompt)
+                .put("attachment_name", "")
+                .put("attachment_content", "")
+            val taskResult = executeSkillWithNativeTools(promoted.name, taskInput)
+            if (!taskResult.optBoolean("ok", false)) {
+                saveErrorReply(
+                    "La habilidad ${promoted.name} quedó instalada, pero la petición original no se completó. Error: ${taskResult.optString("error", "resultado no verificado")}",
+                    onLiveChange,
+                )
+                onPromoted()
+                return@onSuccess
+            }
+            val observed = taskResult.opt("result")?.toString().orEmpty()
+            val msg = "Listo. Guardé e instalé **${promoted.name}** y ejecuté la petición original.\n\nResultado verificado:\n$observed"
+            onLiveChange(PipelineStage.HABILIDADES, "Habilidad instalada y tarea ejecutada: ${promoted.name}", LiveStatusLevel.OK)
+            emitActivity(PipelineStage.HABILIDADES, "Promovido y ejecutado: habilidades/${promoted.name}", LiveStatusLevel.OK)
             dao.insertMessage(
                 MessageEntity(
                     sender = MessageSender.AGENT.name,
                     text = msg,
                     timestampMs = System.currentTimeMillis(),
-                    toolBadge = "habilidades/${promoted.name}",
+                    toolBadge = "Python · ${promoted.name}",
                 )
             )
             workspace.appendHistorialJson("model", msg)
