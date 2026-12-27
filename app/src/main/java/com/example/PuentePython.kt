@@ -12,9 +12,8 @@ import com.example.data.WorkspaceRepository
 import kotlinx.coroutines.runBlocking
 
 /**
- * Puente Kotlin <-> arquitectura Python del agente.
- * Mantiene el mismo contrato (iniciar / enviarMensaje / PEDIR_PERMISO:)
- * conectado en vivo a Firebase AI Logic y a las herramientas nativas.
+ * Puente Kotlin <-> Python. Chaquopy se inicia realmente antes de marcar el puente
+ * como disponible. El runtime se conserva durante la vida del proceso Android.
  */
 object PuentePython {
     const val PREFIJO_PERMISO = "PEDIR_PERMISO:"
@@ -22,15 +21,34 @@ object PuentePython {
     @Volatile
     private var initialized = false
     private lateinit var appContext: Context
+    @Volatile
+    private var pythonRuntime: PythonSkillRuntime? = null
     private var pendiente: PendingSkill? = null
 
     private data class PendingSkill(val nombre: String, val descripcion: String)
 
+    @Synchronized
     fun iniciar(context: Context) {
-        if (!initialized) {
-            appContext = context.applicationContext
-            initialized = true
-        }
+        if (initialized) return
+        val safeContext = context.applicationContext
+        // This throws immediately if the embedded interpreter cannot start. Do not
+        // report a false initialized state to the rest of the app.
+        val runtime = PythonSkillRuntime(safeContext)
+        appContext = safeContext
+        pythonRuntime = runtime
+        initialized = true
+    }
+
+    /** Diagnostic used by startup checks and instrumentation tests. */
+    fun estadoRuntimePython(): String {
+        check(initialized) { "Python todavía no está inicializado." }
+        return requireNotNull(pythonRuntime).runtimeInfo()
+    }
+
+    /** Executes a candidate skill against a JSON test input using embedded CPython. */
+    fun probarCodigoPython(codigo: String, entradaJson: String = "{}"): String {
+        check(initialized) { "Llama a PuentePython.iniciar(context) primero." }
+        return requireNotNull(pythonRuntime).validateAndRun(codigo, entradaJson)
     }
 
     fun crearPuente(context: Context): AgentBridge {
@@ -68,11 +86,14 @@ object PuentePython {
             )
             val liveBlocked = workspace.readBlockedRules()
             val (seguro, motivo) = tools.validarCodigoPython(code, liveBlocked)
-            if (!seguro) {
-                return@runBlocking "No la creé. Motivo: $motivo\n\n$code"
+            if (!seguro) return@runBlocking "No la creé. Motivo: $motivo\n\n$code"
+            val execution = probarCodigoPython(code, """{"input":"prueba de humo"}""")
+            val parsed = org.json.JSONObject(execution)
+            if (!parsed.optBoolean("ok", false)) {
+                return@runBlocking "La habilidad no superó la prueba real de ejecución: ${parsed.optString("error")}\n\n$code"
             }
             workspace.saveFile("habilidades/${p.nombre}.py", code)
-            return@runBlocking "Habilidad creada: ${p.nombre}.py\n\n$code"
+            return@runBlocking "Habilidad creada y ejecutada correctamente: ${p.nombre}.py\nResultado de prueba: ${parsed.opt("result")}"
         }
 
         val db = AgentDatabase.getInstance(appContext)
