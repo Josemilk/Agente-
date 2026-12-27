@@ -2,6 +2,7 @@ package com.example.bridge
 
 import com.example.PythonSkillRuntime
 import org.json.JSONObject
+import org.json.JSONArray
 
 import android.util.Log
 import com.example.data.ActivityLogEntity
@@ -448,9 +449,7 @@ class AgentBridge(
                                     saveErrorReply("La reparación pasó la prueba, pero no pude guardar el archivo: ${saved.exceptionOrNull()?.localizedMessage}", onLiveChange)
                                     return
                                 }
-                                execution = JSONObject(withContext(Dispatchers.IO) {
-                                    runtime.executeSkill(rawName, input.toString())
-                                })
+                                execution = executeSkillWithNativeTools(rawName, input)
                             } else {
                                 val repairError = testResult?.optString("error")?.takeIf { it.isNotBlank() }
                                     ?: staticCheck.second
@@ -766,6 +765,92 @@ class AgentBridge(
                 timestampMs = System.currentTimeMillis(),
             )
         )
+    }
+
+    /**
+     * Executes a Python skill and services declarative read-only native tool calls.
+     * A skill can return {"tool_calls":[{"name":"web_search","args":{"query":"..."}}]}.
+     * Tool results are fed back into the next skill invocation. Side-effecting tools
+     * are deliberately not exposed through this bridge.
+     */
+    private suspend fun executeSkillWithNativeTools(
+        skillName: String,
+        input: JSONObject,
+    ): JSONObject {
+        val toolResults = JSONArray()
+        val executed = linkedMapOf<String, JSONObject>()
+        var totalCalls = 0
+
+        repeat(5) { round ->
+            val execution = JSONObject(
+                withContext(Dispatchers.IO) {
+                    requireNotNull(pythonRuntime) { "Chaquopy no está disponible." }
+                        .executeSkill(skillName, input.toString())
+                }
+            )
+            if (!execution.optBoolean("ok", false)) return execution
+
+            val skillResult = execution.optJSONObject("result") ?: return execution
+            val calls = skillResult.optJSONArray("tool_calls") ?: return execution
+            if (calls.length() == 0) return execution
+
+            for (index in 0 until calls.length()) {
+                if (totalCalls >= 8) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("stage", "native_tools")
+                        .put("error", "La habilidad superó el máximo de 8 llamadas nativas.")
+                }
+                val call = calls.optJSONObject(index) ?: continue
+                val callId = call.optString("id").ifBlank { "round_${round}_call_$index" }
+                val previous = executed[callId]
+                if (previous != null) {
+                    toolResults.put(previous)
+                    continue
+                }
+
+                val name = call.optString("name").lowercase()
+                val args = call.optJSONObject("args") ?: JSONObject()
+                val result = when (name) {
+                    "web_search" -> {
+                        val query = args.optString("query").trim()
+                        if (query.isBlank()) ToolExecutionResult(name, false, "Falta args.query.")
+                        else tools.buscarInternet(query)
+                    }
+                    "read_url" -> {
+                        val url = args.optString("url").trim()
+                        if (url.isBlank()) ToolExecutionResult(name, false, "Falta args.url.")
+                        else tools.leerPaginaWeb(url)
+                    }
+                    "calculate" -> {
+                        val expression = args.optString("expression").trim()
+                        if (expression.isBlank()) ToolExecutionResult(name, false, "Falta args.expression.")
+                        else tools.calculadora(expression)
+                    }
+                    else -> ToolExecutionResult(name, false, "Herramienta nativa no permitida: $name")
+                }
+                val item = JSONObject()
+                    .put("id", callId)
+                    .put("name", name)
+                    .put("success", result.success)
+                    .put("output", result.output.take(5000))
+                executed[callId] = item
+                toolResults.put(item)
+                totalCalls++
+                emitActivity(
+                    PipelineStage.HERRAMIENTAS,
+                    "Skill $skillName -> $name: ${if (result.success) "OK" else "falló"}",
+                    if (result.success) LiveStatusLevel.OK else LiveStatusLevel.WORKSHOP,
+                )
+            }
+            input.put("tool_results", toolResults)
+        }
+
+        return JSONObject()
+            .put("ok", false)
+            .put("stage", "native_tools")
+            .put("error", "La habilidad no finalizó después de 5 ciclos de ejecución de herramientas.")
+            .put("tool_results", toolResults)
     }
 
     private fun buildCleanChatTurns(rowsNewestFirst: List<MessageEntity>): List<Pair<String, String>> {
