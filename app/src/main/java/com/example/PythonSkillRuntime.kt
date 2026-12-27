@@ -30,7 +30,7 @@ class PythonSkillRuntime(context: Context) {
     fun installSkill(name: String, code: String): String {
         val safeName = name.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_')
         require(safeName.isNotBlank() && safeName.length <= 64) { "Nombre de habilidad inválido." }
-        val validation = JSONObject(validateAndRun(code, """{"smoke_test":true}"""))
+        val validation = JSONObject(validateAndRun(code, """{"prompt":"Prueba de instalación","attachment_name":"","attachment_content":""}"""))
         require(validation.optBoolean("ok")) {
             "La habilidad no superó la prueba de ejecución: ${validation.optString("error")}"
         }
