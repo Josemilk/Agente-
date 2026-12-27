@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Agente</string>
+    <string name="actividad_bold">activo</string>
+    <string name="actividad_rest"></string>
+    <string name="chat_placeholder">Escribe un mensaje…</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_eye">Ojito</string>
+    <string name="menu_more">Más opciones</string>
+    <string name="attach_file">Adjuntar archivo</string>
+    <string name="voice_input">Entrada de voz</string>
+    <string name="send_message">Enviar mensaje</string>
+    <string name="save_file">Guardar</string>
+    <string name="new_file">Nuevo archivo</string>
+    <string name="back">Volver</string>
+    <string name="approve">Aprobar</string>
+    <string name="reject">No</string>
+    <string name="move_to_skills">Mover a habilidades</string>
+    <string name="discard">Descartar</string>
+    <string name="run_test">Probar</string>
+    <string name="model_settings">Motor de IA</string>
+    <string name="clear_logs">Limpiar registro</string>
+    <string name="clear_chat">Limpiar chat</string>
+    <string name="system_permissions">Permisos del sistema</string>
+    <string name="apk_compiler">Compilador APK</string>
+    <string name="accessibility_service_description">Permite que tu Agente lea la pantalla y ejecute acciones de navegación o toque en otras aplicaciones únicamente cuando tú lo apruebas explícitamente en el Chat.</string>
+</resources>

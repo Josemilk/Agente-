@@ -1,0 +1,12 @@
+{
+  "engine": "api_gemini",
+  "local_runtime": "llama.cpp",
+  "target_model": "Qwen3.6-GGUF",
+  "quantization": "Q4_K_M",
+  "context_length": 4096,
+  "gpu_layers": 0,
+  "threads": 4,
+  "gguf_file_uri": "",
+  "status": "Pendiente de archivo .gguf (modo API activo)",
+  "notas": "Empieza con API (Firebase AI Logic / Gemini). Cuando quieras probar inferencia local, selecciona un archivo .gguf cuantizado desde el menú Motor de IA."
+}

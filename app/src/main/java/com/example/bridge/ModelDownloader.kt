@@ -1,0 +1,268 @@
+package com.example.bridge
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+
+data class PresetGgufModel(
+    val id: String,
+    val displayName: String,
+    val fileName: String,
+    val sizeLabel: String,
+    val downloadUrl: String,
+    val quantization: String,
+    val description: String,
+)
+
+val PRESET_GGUF_MODELS: List<PresetGgufModel> = listOf(
+    PresetGgufModel(
+        id = "qwen3_0_6b",
+        displayName = "Qwen3 0.6B (Q4_K_M)",
+        fileName = "Qwen3-0.6B-Q4_K_M.gguf",
+        sizeLabel = "~480 MB",
+        downloadUrl = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+        quantization = "Q4_K_M",
+        description = "Recomendado para móvil · rápido y soporta razonamiento.",
+    ),
+    PresetGgufModel(
+        id = "qwen2_5_0_5b",
+        displayName = "Qwen2.5 0.5B Instruct (Q4_K_M)",
+        fileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        sizeLabel = "~398 MB",
+        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        quantization = "Q4_K_M",
+        description = "Más ligero y veloz en CPU.",
+    ),
+    PresetGgufModel(
+        id = "qwen2_5_1_5b",
+        displayName = "Qwen2.5 1.5B Instruct (Q4_K_M)",
+        fileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        sizeLabel = "~986 MB",
+        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        quantization = "Q4_K_M",
+        description = "Mayor calidad en español · requiere más RAM.",
+    ),
+)
+
+data class InstalledModelFile(
+    val fileName: String,
+    val absolutePath: String,
+    val sizeBytes: Long,
+)
+
+sealed interface ModelDownloadState {
+    data object Idle : ModelDownloadState
+    data class Downloading(
+        val fileName: String,
+        val bytesRead: Long,
+        val totalBytes: Long,
+    ) : ModelDownloadState {
+        val progress: Float
+            get() = if (totalBytes > 0L) (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else -1f
+    }
+    data class Completed(val file: InstalledModelFile) : ModelDownloadState
+    data class Error(val message: String) : ModelDownloadState
+}
+
+/**
+ * Real OkHttp streaming downloader & local GGUF installer storing files in filesDir/models/.
+ */
+class ModelDownloader(private val context: Context) {
+
+    val modelsDir: File
+        get() = File(context.filesDir, "models").apply { mkdirs() }
+
+    private val client = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val _state = MutableStateFlow<ModelDownloadState>(ModelDownloadState.Idle)
+    val state: StateFlow<ModelDownloadState> = _state.asStateFlow()
+
+    @Volatile
+    private var activeCall: okhttp3.Call? = null
+
+    fun listInstalled(): List<InstalledModelFile> =
+        modelsDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) && it.length() > 0L }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { InstalledModelFile(it.name, it.absolutePath, it.length()) }
+            .orEmpty()
+
+    fun deleteModel(fileName: String): Boolean {
+        val clean = File(fileName).name
+        val target = File(modelsDir, clean)
+        return if (target.exists()) target.delete() else false
+    }
+
+    fun cancelActiveDownload() {
+        activeCall?.cancel()
+        activeCall = null
+        _state.value = ModelDownloadState.Idle
+    }
+
+    suspend fun download(
+        url: String,
+        fileName: String,
+        onProgressPercent: (Int, Long, Long) -> Unit = { _, _, _ -> },
+    ): Result<InstalledModelFile> = withContext(Dispatchers.IO) {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
+            val err = "URL inválida: debe comenzar con https://"
+            _state.value = ModelDownloadState.Error(err)
+            return@withContext Result.failure(IllegalArgumentException(err))
+        }
+        val safeName = File(fileName.trim()).name
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .let { if (it.endsWith(".gguf", ignoreCase = true)) it else "$it.gguf" }
+
+        val finalFile = File(modelsDir, safeName)
+        val partFile = File(modelsDir, "$safeName.part")
+
+        try {
+            _state.value = ModelDownloadState.Downloading(safeName, 0L, -1L)
+            val request = Request.Builder()
+                .url(cleanUrl)
+                .header("User-Agent", "AgenteAndroid/1.0")
+                .build()
+
+            val call = client.newCall(request)
+            activeCall = call
+
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val err = "HTTP ${response.code} al descargar $safeName"
+                    _state.value = ModelDownloadState.Error(err)
+                    return@withContext Result.failure(IllegalStateException(err))
+                }
+                val body = response.body ?: error("Respuesta vacía del servidor")
+                val total = body.contentLength()
+                var readTotal = 0L
+                var lastPct = -1
+                var lastUiUpdateMs = 0L
+
+                body.byteStream().use { input ->
+                    partFile.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (!coroutineContext.isActive) {
+                                throw CancellationException("Descarga cancelada")
+                            }
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            readTotal += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastUiUpdateMs >= 180L || readTotal == total) {
+                                _state.value = ModelDownloadState.Downloading(safeName, readTotal, total)
+                                lastUiUpdateMs = now
+                            }
+                            if (total > 0L) {
+                                val pct = ((readTotal * 100L) / total).toInt().coerceIn(0, 100)
+                                if (pct >= lastPct + 5 || pct == 100) {
+                                    lastPct = pct
+                                    onProgressPercent(pct, readTotal, total)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                partFile.copyTo(finalFile, overwrite = true)
+                partFile.delete()
+            }
+
+            val installed = InstalledModelFile(finalFile.name, finalFile.absolutePath, finalFile.length())
+            _state.value = ModelDownloadState.Completed(installed)
+            Result.success(installed)
+        } catch (e: CancellationException) {
+            partFile.delete()
+            _state.value = ModelDownloadState.Idle
+            throw e
+        } catch (e: Exception) {
+            partFile.delete()
+            val msg = e.localizedMessage ?: "Error al descargar el modelo"
+            _state.value = ModelDownloadState.Error(msg)
+            Result.failure(e)
+        } finally {
+            activeCall = null
+        }
+    }
+
+    /** Copies a user-picked SAF .gguf URI into filesDir/models/ so llama.cpp can mmap a real file path. */
+    suspend fun importFromUri(uri: Uri): Result<InstalledModelFile> = withContext(Dispatchers.IO) {
+        runCatching {
+            var displayName = "modelo_importado.gguf"
+            var totalBytes = -1L
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (cursor.moveToFirst()) {
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx) ?: displayName
+                    if (sizeIdx >= 0) totalBytes = cursor.getLong(sizeIdx)
+                }
+            }
+            val safeName = File(displayName).name
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .let { if (it.endsWith(".gguf", ignoreCase = true)) it else "$it.gguf" }
+            val dest = File(modelsDir, safeName)
+            val part = File(modelsDir, "$safeName.part")
+            var copied = 0L
+
+            _state.value = ModelDownloadState.Downloading(safeName, 0L, totalBytes)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                part.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n == -1) break
+                        output.write(buffer, 0, n)
+                        copied += n
+                        _state.value = ModelDownloadState.Downloading(safeName, copied, totalBytes)
+                    }
+                }
+            } ?: error("No se pudo abrir el archivo seleccionado")
+
+            if (dest.exists()) dest.delete()
+            if (!part.renameTo(dest)) {
+                part.copyTo(dest, overwrite = true)
+                part.delete()
+            }
+            val installed = InstalledModelFile(dest.name, dest.absolutePath, dest.length())
+            _state.value = ModelDownloadState.Completed(installed)
+            installed
+        }.onFailure { e ->
+            _state.value = ModelDownloadState.Error(e.localizedMessage ?: "Error al importar .gguf")
+        }
+    }
+}
+
+fun formatBytes(bytes: Long): String {
+    if (bytes < 0L) return "…"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+    } else {
+        String.format(java.util.Locale.US, "%.1f MB", mb)
+    }
+}
