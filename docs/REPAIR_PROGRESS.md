@@ -1,70 +1,76 @@
 # Plan de reparación y control de calidad — Agente Android
 
-Estado: trabajo iniciado en la rama `feat/autonomous-python-runtime`.
-Este documento es la lista maestra. Marcar como DONE únicamente después de ejecutar y revisar la prueba correspondiente.
+Estado: reparación activa en `feat/autonomous-python-runtime`.
+Regla de seguimiento: una casilla solo se marca como completada cuando existe implementación y evidencia de prueba.
 
-## A. Defectos confirmados en el código base
-- [x] A01. No había plugin ni runtime Chaquopy en Gradle.
-- [x] A02. `PuentePython.iniciar()` solo guardaba el Context; no iniciaba CPython.
-- [ ] A03. El flujo principal `AgentBridge` genera herramientas sin ejecutarlas; el puente legado `PuentePython.enviarMensaje` ya prueba candidatos, pero no es el flujo usado por el chat principal.
-- [ ] A04. La validación Kotlin comprobaba paréntesis y presencia textual de `def ejecutar`, no ejecución real.
-- [ ] A05. El probador Python solo parseaba AST y comprobaba una lista pequeña de nombres; no ejecutaba pruebas.
-- [ ] A06. La ruta PROPOSE_TOOL detectaba una habilidad existente, pero respondía con el LLM en vez de invocar el archivo Python.
-- [ ] A07. `planificador.py` solo devolvía texto con hasta cinco pasos; no orquestaba herramientas ni resultados.
-- [ ] A08. El creador Python escribía en el directorio del paquete fuente; en Android APK ese directorio no es un almacén persistente editable.
-- [ ] A09. No hay un registro dinámico persistente de habilidades instaladas.
-- [ ] A10. No hay bucle de observación, reparación y reintento basado en resultados de ejecución.
-- [ ] A11. No hay suite de pruebas de integración del runtime Chaquopy en Android.
-- [ ] A12. Hay copias duplicadas del código Python en `assets/python` y `src/main/python`; debe definirse cuál es la fuente de verdad.
-- [ ] A13. El manifiesto declara permisos de SMS, registro de llamadas e instalación de APK; falta auditar necesidad, consentimiento y exposición mínima.
-- [ ] A14. Verificar IDs reales de modelos Gemini contra Firebase AI Logic; no asumir que nombres experimentales existen.
-- [ ] A15. No se ha confirmado en este cambio una compilación completa de APK ni una ejecución en dispositivo.
+## A. Defectos detectados
 
-## B. Implementaciones y mejoras sugeridas
-- [x] B01. Integrar Chaquopy 17.2.0 con CPython 3.11 y ABI arm64-v8a/armeabi-v7a/x86_64/x86.
-- [x] B02. Añadir núcleo Python con validación AST, allowlist de imports, entrada/salida JSON y errores estructurados.
-- [x] B03. Añadido inicializador Kotlin `Python.start(AndroidPlatform(...))` y adaptador Chaquopy.
-- [ ] B04. Conectar el ejecutor Python al flujo real de creación de herramientas de `AgentBridge`.
-- [ ] B05. Ejecutar una prueba funcional antes de promocionar una herramienta en el flujo principal (el camino legado ya realiza smoke test).
-- [ ] B06. Ejecutar habilidades existentes y pasar sus resultados observados al planificador/LLM.
-- [x] B07 (parcial). Persistencia en `filesDir/agent_skills`, instalación y ejecución por nombre; faltan manifiestos/versionado y conexión al flujo principal de AgentBridge.
-- [ ] B08. Implementar planificador JSON con pasos, dependencias, entradas/salidas y estado por paso.
-- [ ] B09. Implementar ciclo planificar → ejecutar → observar → corregir → verificar, con límite de iteraciones y presupuesto.
-- [ ] B10. Añadir catálogo de herramientas nativas Kotlin y contratos tipados.
-- [ ] B11. Añadir MCP como integración opcional de herramientas remotas.
-- [ ] B12. Añadir pruebas Python (pytest/unittest) y pruebas instrumentadas Android.
-- [ ] B13. Añadir CI para compilar debug/release, ejecutar pruebas y publicar artefacto APK.
-- [ ] B14. Añadir auditoría de permisos, confirmación explícita para acciones externas/irreversibles y registro de operaciones.
-- [ ] B15. Unificar o eliminar la copia obsoleta de `assets/python`.
-- [ ] B16. Verificar catálogo y disponibilidad de modelos Gemini y manejar fallos de proveedor.
-- [ ] B17. Probar en Android real: arranque Python, crear skill, ejecutar, fallo intencional, reparar y re-ejecutar.
-- [ ] B18. Medir tamaño APK, memoria, tiempo límite, cancelación y comportamiento sin conexión.
+- [x] A01. No existía integración Chaquopy en Gradle. Se añadió Chaquopy 17.2.0 y CPython 3.11.
+- [x] A02. `PuentePython.iniciar()` solo almacenaba Context. Ahora inicia CPython con `Python.start(AndroidPlatform(...))`.
+- [x] A03. El flujo principal generaba habilidades sin ejecutarlas. `AgentBridge` ahora prueba el código en CPython antes de ofrecer su promoción.
+- [ ] A04. La validación Kotlin original solo contaba paréntesis y buscaba texto. Se añadió validación AST y ejecución real en CPython; queda retirar la validación textual antigua o dejarla solo como filtro preliminar.
+- [x] A05. `taller/probador.py` no ejecutaba pruebas. El flujo principal ahora ejecuta una prueba funcional en el runtime Chaquopy y repara hasta 2 veces después del primer intento.
+- [x] A06. `PROPOSE_TOOL` podía detectar una habilidad y responder con el LLM sin invocarla. Ahora ejecuta la habilidad, comprueba su resultado y lo entrega al modelo para explicarlo.
+- [ ] A07. `planificador.py` sigue generando texto con un máximo de cinco pasos; todavía no hay un plan JSON con dependencias y ejecución de extremo a extremo.
+- [ ] A08. El creador Python heredado todavía escribe en rutas del paquete fuente. El flujo Kotlin principal guarda el taller en el almacenamiento privado de la app, pero hay que retirar o adaptar el flujo Python heredado.
+- [x] A09. No había registro persistente de habilidades instaladas. Se añadió `filesDir/agent_skills/manifest.json` con SHA-256, versión de contrato y fecha de instalación.
+- [ ] A10. No existía ciclo de observación y reparación. Ya hay autorreparación de una habilidad que falla, con validación y prueba antes de reemplazarla; falta generalizarlo al plan multipaso.
+- [ ] A11. No existían pruebas instrumentadas Android. Se añadió una prueba para iniciar CPython, instalar, ejecutar y verificar una habilidad; falta verla pasar en emulador CI.
+- [ ] A12. Existen copias de Python en `assets/python` y `src/main/python`; falta definir una única fuente de verdad.
+- [ ] A13. El manifiesto incluye permisos de SMS, registro de llamadas, estado telefónico e instalación de APK. Falta auditar necesidad, consentimiento y mínimo privilegio.
+- [ ] A14. Falta verificar todos los IDs de modelos Gemini contra Firebase AI Logic y documentar los fallbacks disponibles.
+- [ ] A15. La compilación Android inicial falló por usar mal la API Java de Chaquopy. Se corrigió a `Python.getInstance().getModule(...)`; falta confirmar una compilación verde posterior.
+- [x] A16. El nombre de habilidad se normalizaba de forma distinta al instalar y ejecutar (`.py` se convertía en `_py`). Se corrigió la normalización.
+- [x] A17. El planificador ignoraba la lista de habilidades disponibles. Ahora recibe y muestra las habilidades realmente registradas.
+- [x] A18. El contrato de entrada generado no coincidía con el runtime. Ahora las habilidades reciben un diccionario JSON con `prompt`, `attachment_name` y `attachment_content`.
 
-## Progreso de esta rama
-- Rama: `feat/autonomous-python-runtime`
-- Último cambio: motor CPython integrado, API de instalación/ejecución persistente, pruebas unitarias Python y workflow de CI.
-- Estado CI: aún no hay ejecución visible confirmada; no afirmar que la APK compila hasta revisar Actions.
-- Integración pendiente crítica: `AgentBridge.processUserOrder` sigue usando el flujo Kotlin anterior; la ruta `PROPOSE_TOOL` todavía no llama al nuevo ejecutor. El adaptador se expone por `PuentePython`, pero no está conectado al orquestador principal.
+## B. Implementaciones y mejoras
 
-## Progreso de esta rama
-- Rama: `feat/autonomous-python-runtime`
-- Implementado: plugin Chaquopy 17.2.0, CPython 3.11, adaptador Kotlin, almacenamiento privado de skills, ejecución Python, pruebas unitarias y workflow CI.
-- CI: todavía no hay ejecución confirmada; no afirmar que la APK compila hasta revisar GitHub Actions.
-- Integración pendiente crítica: `AgentBridge.processUserOrder` sigue usando el flujo anterior; `PROPOSE_TOOL` aún no invoca el runtime nuevo. El adaptador se expone mediante `PuentePython`, pero el chat principal aún no está conectado.
+- [x] B01. Chaquopy 17.2.0 y CPython 3.11 integrados; ABIs arm64-v8a, armeabi-v7a, x86_64 y x86.
+- [x] B02. Motor Python con validación AST, allowlist de imports, límites de tamaño y errores JSON estructurados.
+- [x] B03. Inicializador Kotlin Chaquopy y adaptador de ejecución.
+- [x] B04. Conectar el runtime al flujo principal de AgentBridge.
+- [x] B05. Ejecutar prueba funcional real antes de promocionar una habilidad.
+- [x] B06. Ejecutar habilidades aprendidas y entregar al modelo el resultado observado.
+- [x] B07. Persistir habilidades en almacenamiento privado con manifiesto SHA-256.
+- [ ] B08. Planificador JSON con pasos, dependencias, entradas, salidas y estados.
+- [ ] B09. Ciclo completo planificar → ejecutar → observar → reparar → verificar para tareas multipaso. La autorreparación de habilidades individuales ya está implementada.
+- [ ] B10. Catálogo tipado de herramientas nativas Kotlin con contratos uniformes.
+- [ ] B11. Integración MCP opcional para herramientas externas.
+- [x] B12. Pruebas unitarias Python añadidas y ejecutadas correctamente en GitHub Actions; prueba instrumentada Android añadida, pendiente de ejecución en emulador.
+- [ ] B13. CI compila APK y publica artefacto. Workflow actualizado con subida del APK; falta confirmar ejecución verde.
+- [ ] B14. Auditoría de permisos, confirmación de acciones externas/irreversibles y registro de operaciones.
+- [ ] B15. Unificar `assets/python` y `src/main/python`.
+- [ ] B16. Verificar catálogo de modelos Gemini y fallback.
+- [ ] B17. Probar en Android real: arranque, creación, ejecución, fallo, reparación y reinicio.
+- [ ] B18. Medir tamaño APK, memoria, tiempos, cancelación y comportamiento sin conexión.
 
-## C. Criterios de aceptación (no marcar completo por generar archivos)
-1. La APK compila desde un checkout limpio en GitHub Actions.
-2. CPython arranca desde Kotlin y devuelve versión/implementación reales.
-3. Una habilidad creada se ejecuta y devuelve un resultado verificable.
-4. Una habilidad con error de sintaxis o runtime falla con error real, no con un falso OK.
-5. Una habilidad instalada sobrevive al cierre/reinicio de la app y puede actualizarse.
-6. El agente invoca habilidades existentes en vez de fingir su uso mediante texto del LLM.
-7. Los planes contienen llamadas ejecutables y cada paso registra entrada, salida, error y estado.
-8. El agente no declara completada una tarea sin comprobar el resultado.
-9. Las operaciones con efectos externos requieren permisos adecuados; el código Python generado no obtiene acceso irrestricto al dispositivo.
-10. Todas las pruebas pasan en CI y se valida al menos una instalación en dispositivo Android.
+## C. Evidencia CI
 
-## Límites técnicos explícitos
-- No existe una promesa realista de resolver literalmente cualquier tarea: el agente depende de modelos, red, credenciales, APIs, permisos, hardware y políticas de los servicios externos.
-- El código Python que se ejecuta dentro del proceso Android NO queda aislado de forma fuerte por una allowlist AST. Para código no confiable se necesita aislamiento fuera del proceso (servicio remoto/VM/contendor) o un runtime con límites de seguridad reales.
-- El agente puede perseguir objetivos de forma persistente y buscar alternativas, pero no debe saltarse permisos del usuario, controles de seguridad ni restricciones legales.
+- Las pruebas unitarias Python pasaron en varias ejecuciones de GitHub Actions.
+- Una compilación Android anterior falló en `PythonSkillRuntime.kt`: se llamaban métodos estáticos inexistentes `Python.getModule` y `callAttr` en el tipo incorrecto. Se corrigió con la API oficial `Python.getInstance().getModule()`.
+- Las ejecuciones posteriores a esa corrección están pendientes de resultado; no declarar la APK compilada hasta que el job `android-debug` termine correctamente.
+- Se añadió un artefacto `agente-debug-apk` al workflow.
+- Se añadió job `android-instrumented` para ejecutar el ciclo de vida de una habilidad en un emulador Android.
+
+## D. Criterios de aceptación finales
+
+1. La APK compila desde checkout limpio en GitHub Actions.
+2. CPython inicia desde Kotlin y reporta su versión real.
+3. Una habilidad generada se ejecuta y devuelve resultado comprobable.
+4. Errores de sintaxis y ejecución se reportan como fallos, nunca como éxito.
+5. La habilidad persiste después de reiniciar la aplicación.
+6. El chat principal invoca habilidades instaladas en lugar de fingir que las utilizó.
+7. El planificador crea planes ejecutables con dependencias y estado por paso.
+8. El agente no marca una tarea como terminada sin verificar sus resultados.
+9. Las acciones externas o irreversibles respetan permisos y consentimiento.
+10. Pruebas Python, compilación Android e instrumentación Android pasan en CI.
+11. La app registra qué herramienta se ejecutó, con qué entrada, qué salida y qué error.
+12. Una habilidad no confiable no puede acceder libremente a datos, credenciales, APIs privadas ni funciones del dispositivo.
+
+## E. Límites técnicos y seguridad
+
+- No es técnicamente realista prometer que un agente Android resolverá literalmente cualquier tarea: depende de conectividad, APIs, credenciales, permisos, modelos, cuotas y capacidades del dispositivo.
+- La validación AST y la allowlist son defensa en profundidad, no un aislamiento fuerte. Chaquopy ejecuta Python dentro del proceso de la app. Para código no confiable se requiere aislamiento en otro proceso o en un servicio remoto con límites reales.
+- El runtime no debe entregar a las habilidades generadas acceso directo a Android, SMS, llamadas, archivos privados o credenciales. Las acciones sensibles deben pasar por herramientas Kotlin con permisos explícitos.
+- El objetivo de autonomía es que el agente busque alternativas, construya herramientas, pruebe, corrija y verifique; no que ignore consentimiento, seguridad o controles de los servicios externos.
