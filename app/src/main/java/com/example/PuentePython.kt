@@ -51,6 +51,21 @@ object PuentePython {
         return requireNotNull(pythonRuntime).validateAndRun(codigo, entradaJson)
     }
 
+    fun instalarHabilidadPython(nombre: String, codigo: String): String {
+        check(initialized) { "Llama a PuentePython.iniciar(context) primero." }
+        return requireNotNull(pythonRuntime).installSkill(nombre, codigo)
+    }
+
+    fun ejecutarHabilidadPython(nombre: String, entradaJson: String = "{}"): String {
+        check(initialized) { "Llama a PuentePython.iniciar(context) primero." }
+        return requireNotNull(pythonRuntime).executeSkill(nombre, entradaJson)
+    }
+
+    fun listarHabilidadesPython(): List<String> {
+        check(initialized) { "Llama a PuentePython.iniciar(context) primero." }
+        return requireNotNull(pythonRuntime).listSkills()
+    }
+
     fun crearPuente(context: Context): AgentBridge {
         iniciar(context)
         val db = AgentDatabase.getInstance(appContext)
