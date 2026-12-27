@@ -19,7 +19,7 @@ android {
     targetSdk = 37
     versionCode = 2
     versionName = "1.1-runtime"
-    ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -54,7 +54,7 @@ android {
 }
 
 chaquopy {
-  defaultConfig { version = "3.13" }
+  defaultConfig { version = "3.11" }
 }
 
 secrets {
