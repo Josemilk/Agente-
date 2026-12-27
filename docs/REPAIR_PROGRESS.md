@@ -36,10 +36,10 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [x] B05. Ejecutar prueba funcional real antes de promocionar una habilidad.
 - [x] B06. Ejecutar habilidades aprendidas y entregar al modelo el resultado observado.
 - [x] B07. Persistir habilidades en almacenamiento privado con manifiesto SHA-256.
-- [ ] B08. Planificador JSON con pasos, dependencias, entradas, salidas y estados.
-- [ ] B09. Ciclo completo planificar → ejecutar → observar → reparar → verificar para tareas multipaso. La autorreparación de habilidades individuales ya está implementada.
-- [ ] B10. Catálogo tipado de herramientas nativas Kotlin con contratos uniformes.
-- [ ] B11. Integración MCP opcional para herramientas externas.
+- [ ] B08. Planificador JSON integrado al flujo Kotlin: se añadió `agent_runtime/task_engine.py` con DAG, dependencias, validación, reintentos acotados y estados; falta conectarlo al planificador y al catálogo nativo de la app.
+- [ ] B09. Ciclo completo planificar → ejecutar → observar → reparar → verificar para tareas multipaso. El motor DAG ya propaga salidas, omite dependientes de pasos fallidos y no declara éxito parcial; falta autorreparación integrada de pasos.
+- [ ] B10. Catálogo tipado de herramientas nativas Kotlin con contratos uniformes y registro dinámico.
+- [ ] B11. Integración MCP opcional para herramientas externas; todavía no implementada.
 - [x] B12. Pruebas unitarias Python añadidas y ejecutadas correctamente en GitHub Actions; prueba instrumentada Android añadida, pendiente de ejecución en emulador.
 - [ ] B13. CI compila APK y publica artefacto. Workflow actualizado con subida del APK; falta confirmar ejecución verde.
 - [ ] B14. Auditoría de permisos, confirmación de acciones externas/irreversibles y registro de operaciones.
@@ -53,9 +53,9 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 
 ## C. Evidencia CI
 
-- Las pruebas unitarias Python pasaron en varias ejecuciones de GitHub Actions.
-- Una compilación Android anterior falló en `PythonSkillRuntime.kt`: se llamaban métodos estáticos inexistentes `Python.getModule` y `callAttr` en el tipo incorrecto. Se corrigió con la API oficial `Python.getInstance().getModule()`.
-- Las ejecuciones posteriores a esa corrección siguen sin una conclusión verde confirmada; no declarar la APK compilada hasta que el job `android-debug` termine correctamente.
+- Las pruebas unitarias Python pasaron en varias ejecuciones anteriores. El run `52179202735` detectó dos pruebas defectuosas por secuencias `\\n` escapadas dos veces; se corrigió el archivo de pruebas en `6e58909` y se añadió cobertura del motor DAG en `a6d045f`, pendiente de CI.
+- La compilación Android del run `52179202735` terminó correctamente y publicó el artefacto `agente-debug-apk`; la prueba instrumentada aún no tiene resultado verde confirmado.
+- No declarar instrumentación ni APK final validada en dispositivo hasta que el job instrumentado y las pruebas funcionales estén verdes.
 - Se detectó y corrigió una integración omitida: el ViewModel de producción construía AgentBridge directamente, por lo que no recibía el runtime aunque MainActivity inicializara Chaquopy.
 - Se añadió un artefacto `agente-debug-apk` al workflow.
 - Se añadió job `android-instrumented` para ejecutar el ciclo de vida de una habilidad en un emulador Android.
@@ -75,7 +75,7 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 11. La app registra qué herramienta se ejecutó, con qué entrada, qué salida y qué error.
 12. Una habilidad no confiable no puede acceder libremente a datos, credenciales, APIs privadas ni funciones del dispositivo.
 
-## E. Límites técnicos y seguridad
+## F. Próxima arquitectura autónoma\n\n1. Convertir `AgentPlanDecision` en un plan JSON versionado con `steps`, `depends_on`, `input`, `tool`, `max_attempts` y estados persistentes.\n2. Añadir un registro de herramientas Kotlin con esquema de entrada/salida, capacidades, timeout, cancelación, idempotencia y nivel de permiso.\n3. Conectar el DAG a las herramientas reales y permitir que una habilidad solicite operaciones mediante llamadas declarativas; cada salida debe conservarse como evidencia.\n4. Añadir conectores de proveedores IA intercambiables. La comunicación multi-IA requiere endpoints, credenciales y cuotas configuradas por el usuario; no asumir que un modelo puede invocar otro directamente.\n5. Implementar MCP sobre JSON-RPC/stdio o HTTP según el transporte del servidor, con descubrimiento y aprobación de herramientas.\n6. Añadir navegador con automatización real; `OkHttp`/extracción HTML no equivale a controlar un navegador interactivo.\n7. Mantener cola persistente de tareas, reanudación tras cierre de proceso, límites de ejecución y trazabilidad.\n\n## E. Límites técnicos y seguridad
 
 - No es técnicamente realista prometer que un agente Android resolverá literalmente cualquier tarea: depende de conectividad, APIs, credenciales, permisos, modelos, cuotas y capacidades del dispositivo.
 - La validación AST y la allowlist son defensa en profundidad, no un aislamiento fuerte. Chaquopy ejecuta Python dentro del proceso de la app. Para código no confiable se requiere aislamiento en otro proceso o en un servicio remoto con límites reales.
