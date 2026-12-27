@@ -37,7 +37,7 @@ Regla de seguimiento: una casilla solo se marca como completada cuando existe im
 - [x] B06. Ejecutar habilidades aprendidas y entregar al modelo el resultado observado.
 - [x] B07. Persistir habilidades en almacenamiento privado con manifiesto SHA-256.
 - [x] B08. Planificador JSON integrado al flujo Kotlin: `AiBrain.planTask` genera DAG y `AutonomousTaskRunner` valida dependencias, ejecuta pasos y propaga resultados. El motor Python equivalente permanece disponible para pruebas.
-- [ ] B09. Ciclo completo planificar → ejecutar → observar → reparar → verificar para tareas multipaso. El motor DAG ya propaga salidas, omite dependientes de pasos fallidos y no declara éxito parcial; falta autorreparación integrada de pasos.
+- [ ] B09. Ciclo completo planificar → ejecutar → observar → reparar → verificar para tareas multipaso. El DAG Kotlin ya propaga salidas, omite dependientes fallidos y no declara éxito parcial; falta reparación automática de pasos fallidos y replanificación.
 - [ ] B10. Catálogo tipado de herramientas nativas Kotlin con contratos uniformes y registro dinámico.
 - [ ] B11. Integración MCP opcional para herramientas externas; todavía no implementada.
 - [x] B12. Pruebas unitarias Python añadidas y ejecutadas correctamente en GitHub Actions; prueba instrumentada Android añadida, pendiente de ejecución en emulador.

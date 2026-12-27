@@ -346,8 +346,11 @@ class AgentBridge(
 
             // Instant local routing avoids a slow extra LLM round-trip for normal chat, math, URLs, and searches
             val localRoute = fastLocalRoute(userText, lower)
-            val available = if (localRoute == null) workspace.listAvailableToolsAndSkills() else emptyList()
-            if (requiresMultiStepPlan(lower)) {
+            val multiStepRequested = requiresMultiStepPlan(lower)
+            val available = if (localRoute == null || multiStepRequested) {
+                workspace.listAvailableToolsAndSkills()
+            } else emptyList()
+            if (multiStepRequested) {
                 emitActivity(PipelineStage.PLANIFICADOR, "Construyendo plan multipaso verificable", LiveStatusLevel.THINKING)
                 val taskPlan = brain.planTask(userText, available, attachmentContent)
                 val allowed = setOf("web_search", "read_url", "calculate", "reason", "create_skill", "run_skill")

@@ -108,8 +108,14 @@ class AutonomousTaskRunner(
             if (step.optJSONObject("input") == null) errors.put("input inválido en " + id + ".")
             val attempts = step.optInt("max_attempts", 1)
             if (attempts !in 1..maxAttempts) errors.put("max_attempts inválido en " + id + ".")
-            val depsArray = step.optJSONArray("depends_on") ?: JSONArray()
-            val deps = (0 until depsArray.length()).mapNotNull { depsArray.optString(it).takeIf(String::isNotBlank) }
+            val rawDependencies = step.opt("depends_on")
+            if (rawDependencies != null && rawDependencies !is JSONArray) {
+                errors.put("depends_on debe ser un array en " + id + ".")
+            }
+            val depsArray = rawDependencies as? JSONArray ?: JSONArray()
+            val deps = (0 until depsArray.length()).mapNotNull { index ->
+                depsArray.optString(index).takeIf(String::isNotBlank)
+            }
             dependencies[id] = deps
         }
         dependencies.forEach { (id, deps) ->
