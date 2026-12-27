@@ -200,6 +200,9 @@ class AiBrain {
             if (memoryHistory.isNotBlank()) {
                 appendLine("Contexto breve:\n${memoryHistory.take(500)}")
             }
+            val learnedSkills = availableTools.filter { it.startsWith("habilidades/") && it.endsWith(".py") }
+            appendLine("Habilidades Python realmente instaladas y disponibles:")
+            if (learnedSkills.isEmpty()) appendLine("(ninguna)") else learnedSkills.forEach { appendLine("- $it") }
             if (!attachmentContext.isNullOrBlank()) {
                 appendLine("Archivo adjunto: ${attachmentContext.length} chars.")
             }
@@ -209,8 +212,11 @@ class AiBrain {
                 Reglas de clasificación:
                 - Cálculo matemático directo -> CALCULATE (expresión en queryOrArg).
                 - URL explícita -> READ_URL (URL en queryOrArg).
-                - ÚNICAMENTE si el usuario pide expresamente programar o crear un script, código Python, bot, módulo o herramienta técnica -> PROPOSE_TOOL.
+                - Si una habilidad de la lista instalada coincide claramente con la tarea, elige PROPOSE_TOOL y devuelve el nombre de archivo EXACTO en suggestedToolName.
+                - Si el usuario pide expresamente crear/programar una herramienta, bot, script o módulo, elige PROPOSE_TOOL.
+                - Si una tarea técnica compleja necesita una capacidad que no está instalada y no se resuelve con búsqueda/lectura/cálculo, elige PROPOSE_TOOL para construir una habilidad específica.
                 - Si pide buscar, investigar o consultar información actual en internet -> WEB_SEARCH (consulta limpia en queryOrArg).
+                - No inventes nombres de habilidades instaladas ni afirmes que una herramienta existe si no aparece en la lista.
                 - Para cualquier consulta normal, resumen, lista, texto, consejo o explicación -> ANSWER.
                 """.trimIndent()
             )
