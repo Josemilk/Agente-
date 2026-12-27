@@ -8,6 +8,7 @@ Kotlin tools.
 from __future__ import annotations
 
 import ast
+import builtins as _builtins
 import json
 import math
 import re
@@ -83,8 +84,16 @@ def validate_code(code: str) -> dict[str, Any]:
     return {"ok": True, "error": "", "code_chars": len(code)}
 
 
+def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
+    root = name.split('.')[0]
+    if level != 0 or root not in _ALLOWED_IMPORTS:
+        raise ImportError('Importación no permitida: ' + name)
+    return _builtins.__import__(name, globals, locals, fromlist, level)
+
+
 def _limited_builtins() -> dict[str, Any]:
     return {
+        '__import__': _safe_import,
         "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict,
         "enumerate": enumerate, "filter": filter, "float": float, "int": int,
         "isinstance": isinstance, "len": len, "list": list, "map": map,
