@@ -14,12 +14,13 @@ import java.io.File
  */
 class PythonSkillRuntime(context: Context) {
     private val appContext = context.applicationContext
-    private val module = synchronized(Python::class.java) {
+    private val python = synchronized(Python::class.java) {
         if (!Python.isStarted()) {
             Python.start(AndroidPlatform(appContext))
         }
-        Python.getModule("agent_runtime.runtime")
+        Python.getInstance()
     }
+    private val module = python.getModule("agent_runtime.runtime")
     private val skillsDir = File(appContext.filesDir, "agent_skills")
 
     fun runtimeInfo(): String = module.callAttr("runtime_info").toString()
