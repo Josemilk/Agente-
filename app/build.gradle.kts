@@ -19,11 +19,7 @@ android {
     targetSdk = 37
     versionCode = 2
     versionName = "1.1-runtime"
-
-    ndk {
-      // Chaquopy 17.2 supports these ABIs for Python 3.13.
-      abiFilters += listOf("arm64-v8a", "x86_64")
-    }
+    ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -42,7 +38,6 @@ android {
       keyPassword = "android"
     }
   }
-
   buildTypes {
     release {
       isCrunchPngs = false
@@ -56,10 +51,7 @@ android {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
   }
-  buildFeatures {
-    compose = true
-    buildConfig = true
-  }
+  buildFeatures { compose = true; buildConfig = true }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -68,9 +60,7 @@ android {
 }
 
 chaquopy {
-  defaultConfig {
-    version = "3.13"
-  }
+  defaultConfig { version = "3.13" }
 }
 
 secrets {
@@ -78,13 +68,11 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
-
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
-  implementation("com.chaquo.python:chaquopy:17.2.0")
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
