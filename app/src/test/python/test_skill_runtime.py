@@ -27,6 +27,12 @@ class SkillRuntimeTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["stage"], "execution")
 
+    def test_allowlisted_import_executes(self):
+        code = "import math\\ndef ejecutar(entrada):\\n    return math.sqrt(81)\\n"
+        result = json.loads(validate_and_run(code, "{}"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["result"], 9.0)
+
     def test_dangerous_import_is_rejected(self):
         result = validate_code("import os\ndef ejecutar(entrada):\n    return 1")
         self.assertFalse(result["ok"])
