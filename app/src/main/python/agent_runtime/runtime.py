@@ -144,3 +144,18 @@ def runtime_info() -> str:
         "implementation": platform.python_implementation(),
         "runtime": "Chaquopy",
     }, ensure_ascii=False)
+
+
+def execute_skill_file(skill_path: str, input_json: str = "{}") -> str:
+    """Load a persisted skill from the app-private skills directory."""
+    import os
+    root = os.path.realpath(os.path.join(os.path.dirname(skill_path), "."))
+    target = os.path.realpath(skill_path)
+    if not target.startswith(root + os.sep) or not target.endswith(".py"):
+        return json.dumps({"ok": False, "stage": "load", "error": "Ruta de habilidad no válida."}, ensure_ascii=False)
+    try:
+        with open(target, "r", encoding="utf-8") as handle:
+            code = handle.read(_MAX_CODE_CHARS + 1)
+    except Exception as exc:
+        return json.dumps({"ok": False, "stage": "load", "error": str(exc)}, ensure_ascii=False)
+    return validate_and_run(code, input_json)
