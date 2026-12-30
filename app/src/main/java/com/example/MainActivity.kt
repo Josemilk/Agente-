@@ -199,9 +199,17 @@ private fun AgenteApp(vm: AgentViewModel = viewModel()) {
 
     if (state.showModelSheet) {
         val downloadState by vm.downloadState.collectAsStateWithLifecycle()
+        val personalLearning by vm.personalLearning.collectAsStateWithLifecycle()
+        val trainingJobs by vm.personalTrainingJobs.collectAsStateWithLifecycle()
+        val personalAdapters by vm.personalAdapters.collectAsStateWithLifecycle()
+        val trainerSettings by vm.trainerSettings.collectAsStateWithLifecycle()
         ModelSettingsSheet(
             localConfig = state.localConfig,
             installedModels = state.installedModels,
+            personalLearning = personalLearning,
+            trainingJobs = trainingJobs,
+            personalAdapters = personalAdapters,
+            trainerSettings = trainerSettings,
             downloadState = downloadState,
             onDismiss = { vm.setShowModelSheet(false) },
             onSwitchToApi = vm::switchToApiEngine,
@@ -213,6 +221,9 @@ private fun AgenteApp(vm: AgentViewModel = viewModel()) {
             onOpenLocalFolder = {
                 state.folders.firstOrNull { it.id == "modelo_local" }?.let(vm::openFolder)
             },
+            onSavePersonalLearning = vm::savePersonalLearning,
+            onDeletePersonalLearning = vm::deletePersonalLearning,
+            onSaveTrainerSettings = vm::savePersonalTrainerSettings,
         )
     }
 

@@ -17,6 +17,8 @@ import com.example.bridge.InstalledModelFile
 import com.example.bridge.LocalModelEngine
 import com.example.bridge.ModelDownloadState
 import com.example.bridge.ModelDownloader
+import com.example.bridge.PersonalBrainTrainer
+import com.example.bridge.PersonalTrainerSettings
 import com.example.bridge.SystemPermissionSnapshot
 import com.example.bridge.formatBytes
 import com.example.data.AgentDatabase
@@ -28,6 +30,10 @@ import com.example.data.LiveActivityEvent
 import com.example.data.LiveStatusLevel
 import com.example.data.LocalModelConfig
 import com.example.data.MessageEntity
+import com.example.data.PersonalLearningEntity
+import com.example.data.PersonalMemoryEntity
+import com.example.data.BrainTrainingJobEntity
+import com.example.data.PersonalAdapterEntity
 import com.example.data.MessageSender
 import com.example.data.NavTab
 import com.example.data.PipelineStage
@@ -94,12 +100,14 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val brain = AiBrain()
     private val localEngine = LocalModelEngine(workspace)
     private val downloader = ModelDownloader(application)
+    private val personalBrainTrainer = PersonalBrainTrainer(application)
+    private val personalBrainDir = application.filesDir.resolve("personal_brain")
     private val appManager = DeviceAppManager(application)
     val ecosystem = DeviceEcosystemController(application)
     private val projectBuilder = AndroidProjectBuilder(application, workspace, brain)
     private val cloudCompiler = ApkCloudCompiler(application)
     private val bridge = AgentBridge(
-        dao, workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler
+        dao, workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer
     )
 
     val downloadState: StateFlow<ModelDownloadState> = downloader.state
@@ -115,7 +123,58 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.map { it.toModel() } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val personalLearning: StateFlow<List<PersonalLearningEntity>> = dao.observePersonalLearning()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val personalTrainingJobs: StateFlow<List<BrainTrainingJobEntity>> = dao.observeBrainTrainingJobs()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val personalAdapters: StateFlow<List<PersonalAdapterEntity>> = dao.observePersonalAdapters()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _trainerSettings = MutableStateFlow(personalBrainTrainer.settings())
+    val trainerSettings: StateFlow<PersonalTrainerSettings> = _trainerSettings.asStateFlow()
+
+    fun savePersonalTrainerSettings(endpoint: String, baseModelId: String, token: String): Unit {
+        val result = runCatching { personalBrainTrainer.saveSettings(endpoint, baseModelId, token) }
+        if (result.isSuccess) {
+            _trainerSettings.value = personalBrainTrainer.settings()
+            viewModelScope.launch {
+                bridge.emitActivity(PipelineStage.HABILIDADES, "Configuración del entrenador LoRA guardada", LiveStatusLevel.OK)
+            }
+        } else {
+            val message = result.exceptionOrNull()?.localizedMessage ?: "No se pudo guardar la configuración LoRA."
+            viewModelScope.launch {
+                bridge.emitActivity(PipelineStage.HABILIDADES, message, LiveStatusLevel.ERROR)
+                _uiState.update { it.copy(liveHeadline = message, liveLevel = LiveStatusLevel.ERROR) }
+            }
+        }
+    }
+
+    fun savePersonalLearning(category: String, userInput: String, expectedResponse: String) {
+        val cleanCategory = category.trim().ifBlank { "General" }.take(80)
+        val cleanInput = userInput.trim().take(4000)
+        val cleanResponse = expectedResponse.trim().take(4000)
+        if (cleanInput.isBlank() || cleanResponse.isBlank()) return
+        viewModelScope.launch {
+            dao.insertPersonalLearning(
+                PersonalLearningEntity(
+                    category = cleanCategory,
+                    input = cleanInput,
+                    expectedResponse = cleanResponse,
+                    createdAtMs = System.currentTimeMillis(),
+                )
+            )
+            bridge.emitActivity(PipelineStage.HABILIDADES, "Aprendizaje personal guardado en SQLite", LiveStatusLevel.OK)
+        }
+    }
+
+    fun deletePersonalLearning(id: Long) {
+        viewModelScope.launch { dao.deletePersonalLearning(id) }
+    }
+
     init {
+        personalBrainDir.mkdirs()
         viewModelScope.launch {
             workspace.ensureSeeded()
             // Ensure two-way durability between Room memoria.db and datos/historial.json
@@ -781,7 +840,31 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 },
             )
-            _uiState.update { it.copy(isBusy = false, streamingReply = "") }
+            val latest = dao.getRecentMessages(2)
+            val latestUser = latest.firstOrNull { it.sender == MessageSender.USER.name }
+            val latestAgent = latest.firstOrNull { it.sender == MessageSender.AGENT.name }
+            if (latestUser != null && latestAgent != null && latestAgent.timestampMs >= latestUser.timestampMs) {
+                val memoryAt = System.currentTimeMillis()
+                dao.insertPersonalMemory(
+                    PersonalMemoryEntity(
+                        category = "Conversación",
+                        content = "Usuario: ${latestUser.text.take(1200)}\\nAgente: ${latestAgent.text.take(1600)}",
+                        source = "conversation",
+                        confidence = 0.65f,
+                        createdAtMs = memoryAt,
+                        lastAccessedAtMs = memoryAt,
+                    )
+                )
+            }
+            val refreshedConfig = localEngine.loadConfig()
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    streamingReply = "",
+                    installedModels = downloader.listInstalled(),
+                    localConfig = refreshedConfig,
+                )
+            }
             refreshFolders()
         }
     }

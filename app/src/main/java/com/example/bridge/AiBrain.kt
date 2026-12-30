@@ -51,6 +51,13 @@ data class AgentPlanDecision(
     val reason: String,
 )
 
+
+data class PersonalTrainingDraft(
+    val instruction: String,
+    val input: String,
+    val output: String,
+)
+
 class AiBrain {
 
     private val chatSystemPrompt = content {
@@ -198,7 +205,7 @@ class AiBrain {
         val prompt = buildString {
             appendLine("Clasifica la orden del usuario en JSON.")
             if (memoryHistory.isNotBlank()) {
-                appendLine("Contexto breve:\n${memoryHistory.take(500)}")
+                appendLine("Contexto breve:\n${memoryHistory.take(1800)}")
             }
             if (!attachmentContext.isNullOrBlank()) {
                 appendLine("Archivo adjunto: ${attachmentContext.length} chars.")
@@ -265,12 +272,12 @@ class AiBrain {
             }
             if (savedMemoriesText.isNotBlank()) {
                 appendLine("Datos recordados del usuario:")
-                appendLine(savedMemoriesText.take(600))
+                appendLine(savedMemoriesText.take(2400))
                 appendLine()
             }
             if (chatTurns.isEmpty() && memoryHistory.isNotBlank()) {
                 appendLine("Contexto reciente:")
-                appendLine(memoryHistory.take(900))
+                appendLine(memoryHistory.take(2400))
                 appendLine()
             }
             append(prompt.trim())
@@ -337,6 +344,69 @@ class AiBrain {
         }
         return normalized.takeLast(8).map { (role, text) ->
             content(role) { text(text) }
+        }
+    }
+
+
+    /**
+     * Uses the already-trained cloud teacher to create supervised examples.
+     * These examples are stored first; they are not treated as trained weights.
+     */
+    suspend fun generatePersonalTrainingExamples(
+        topic: String,
+        userRequest: String,
+        conversationContext: String,
+        count: Int = 8,
+    ): List<PersonalTrainingDraft> {
+        val prompt = buildString {
+            appendLine("Actúa como profesor experto y generador de datos de entrenamiento supervisado para una IA personal.")
+            appendLine("Tema que el usuario quiere enseñar: $topic")
+            appendLine("Petición exacta: $userRequest")
+            if (conversationContext.isNotBlank()) appendLine("Contexto disponible:\n${conversationContext.take(2500)}")
+            appendLine("Genera $count ejemplos diversos, precisos y útiles. No inventes datos que requieran actualidad o fuentes no disponibles.")
+            appendLine("Devuelve EXCLUSIVAMENTE JSON válido: {\\"examples\\":[{\\"instruction\\":\\"...\\",\\"input\\":\\"...\\",\\"output\\":\\"...\\"}]}")
+            appendLine("Cada output debe ser una respuesta ideal que enseñe el tema. Incluye definiciones, casos prácticos, límites y correcciones comunes.")
+        }
+        val raw = runWithFallback(
+            primary = primaryChat,
+            fallback = fallbackChat,
+            primaryTimeoutMs = 45_000L,
+            fallbackTimeoutMs = 60_000L,
+        ) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk -> sb.append(chunk.text.orEmpty()) }
+            sb.toString()
+        }
+        return parsePersonalTrainingExamples(raw, topic, count)
+    }
+
+    fun parsePersonalTrainingExamples(
+        raw: String,
+        topic: String,
+        count: Int = 8,
+    ): List<PersonalTrainingDraft> {
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        require(start >= 0 && end > start) { "El modelo profesor no devolvió un JSON de ejemplos válido." }
+        val json = JSONObject(cleaned.substring(start, end + 1))
+        val array = json.optJSONArray("examples") ?: org.json.JSONArray()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val instruction = item.optString("instruction").trim()
+            val input = item.optString("input").trim()
+            val output = item.optString("output").trim()
+            if (output.isBlank()) null else PersonalTrainingDraft(
+                instruction = instruction.ifBlank { "Responde correctamente sobre $topic." },
+                input = input.ifBlank { topic },
+                output = output,
+            )
+        }.take(count.coerceIn(1, 24)).also {
+            require(it.size >= 4) { "El modelo profesor generó menos de 4 ejemplos válidos. Vuelve a intentarlo." }
         }
     }
 

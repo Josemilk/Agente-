@@ -137,13 +137,14 @@ class ModelDownloader(private val context: Context) {
 
         try {
             _state.value = ModelDownloadState.Downloading(safeName, 0L, -1L)
-            val request = Request.Builder()
+            val resumeAt = if (partFile.exists()) partFile.length() else 0L
+            val requestBuilder = Request.Builder()
                 .url(cleanUrl)
                 .header("User-Agent", "AgenteAndroid/1.0")
-                .build()
-
-            val call = client.newCall(request)
+            if (resumeAt > 0L) requestBuilder.header("Range", "bytes=$resumeAt-")
+            val call = client.newCall(requestBuilder.build())
             activeCall = call
+            var expectedTotal = -1L
 
             call.execute().use { response ->
                 if (!response.isSuccessful) {
@@ -152,25 +153,27 @@ class ModelDownloader(private val context: Context) {
                     return@withContext Result.failure(IllegalStateException(err))
                 }
                 val body = response.body ?: error("Respuesta vacía del servidor")
-                val total = body.contentLength()
-                var readTotal = 0L
+                val append = resumeAt > 0L && response.code == 206
+                val startAt = if (append) resumeAt else 0L
+                if (resumeAt > 0L && !append) partFile.delete()
+                val bodyLength = body.contentLength()
+                val total = if (bodyLength > 0L) bodyLength + startAt else -1L
+                expectedTotal = total
+                var readTotal = startAt
                 var lastPct = -1
                 var lastUiUpdateMs = 0L
 
                 body.byteStream().use { input ->
-                    partFile.outputStream().use { output ->
+                    java.io.FileOutputStream(partFile, append).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
-                            if (!coroutineContext.isActive) {
-                                throw CancellationException("Descarga cancelada")
-                            }
+                            if (!coroutineContext.isActive) throw CancellationException("Descarga cancelada")
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
                             readTotal += read
-
                             val now = System.currentTimeMillis()
-                            if (now - lastUiUpdateMs >= 180L || readTotal == total) {
+                            if (now - lastUiUpdateMs >= 180L || (total > 0L && readTotal == total)) {
                                 _state.value = ModelDownloadState.Downloading(safeName, readTotal, total)
                                 lastUiUpdateMs = now
                             }
@@ -182,10 +185,19 @@ class ModelDownloader(private val context: Context) {
                                 }
                             }
                         }
+                        output.fd.sync()
                     }
                 }
             }
 
+            require(partFile.exists() && partFile.length() >= 4L) { "Descarga incompleta: el archivo está vacío o truncado" }
+            if (expectedTotal > 0L) require(partFile.length() == expectedTotal) {
+                "Descarga incompleta: ${formatBytes(partFile.length())} de ${formatBytes(expectedTotal)}"
+            }
+            val magic = java.io.RandomAccessFile(partFile, "r").use { raf ->
+                ByteArray(4).also { raf.readFully(it) }.toString(Charsets.US_ASCII)
+            }
+            require(magic == "GGUF") { "El servidor no entregó un archivo GGUF válido (respuesta: $magic)" }
             if (finalFile.exists()) finalFile.delete()
             if (!partFile.renameTo(finalFile)) {
                 partFile.copyTo(finalFile, overwrite = true)
@@ -196,11 +208,9 @@ class ModelDownloader(private val context: Context) {
             _state.value = ModelDownloadState.Completed(installed)
             Result.success(installed)
         } catch (e: CancellationException) {
-            partFile.delete()
             _state.value = ModelDownloadState.Idle
             throw e
         } catch (e: Exception) {
-            partFile.delete()
             val msg = e.localizedMessage ?: "Error al descargar el modelo"
             _state.value = ModelDownloadState.Error(msg)
             Result.failure(e)

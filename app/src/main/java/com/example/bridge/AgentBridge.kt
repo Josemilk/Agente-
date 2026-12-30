@@ -7,6 +7,11 @@ import com.example.data.ApprovalKind
 import com.example.data.ApprovalStatus
 import com.example.data.LiveStatusLevel
 import com.example.data.MemoryNoteEntity
+import com.example.data.BrainTrainingJobEntity
+import com.example.data.BrainTrainingExampleEntity
+import com.example.data.PersonalAdapterEntity
+import com.example.data.PersonalMemoryEntity
+import com.example.data.PersonalSkillEntity
 import com.example.data.MessageEntity
 import com.example.data.MessageSender
 import com.example.data.PipelineStage
@@ -32,7 +37,173 @@ class AgentBridge(
     val ecosystem: DeviceEcosystemController? = null,
     val projectBuilder: AndroidProjectBuilder? = null,
     val cloudCompiler: ApkCloudCompiler? = null,
+    val personalBrainTrainer: PersonalBrainTrainer? = null,
 ) {
+
+
+    private suspend fun executePersonalBrainTraining(
+        userText: String,
+        topic: String,
+        agentSpec: String,
+        recentHistory: String,
+        localConfig: com.example.data.LocalModelConfig,
+        onLiveChange: (PipelineStage, String, LiveStatusLevel) -> Unit,
+    ) {
+        val jobId = java.util.UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val settings = personalBrainTrainer?.settings()
+        val baseModelId = settings?.baseModelId.orEmpty()
+        val localTeacher = localConfig.engine == "local_gguf" && localConfig.ggufFileUri.isNotBlank()
+        val teacherName = if (localTeacher) "llama.cpp · " + localConfig.targetModel else "Gemini · Firebase AI Logic"
+        dao.insertBrainTrainingJob(
+            BrainTrainingJobEntity(
+                id = jobId, topic = topic, userRequest = userText, teacherModel = teacherName,
+                baseModelId = baseModelId, status = "GENERATING_DATASET", examplesCount = 0,
+                remoteJobId = null, adapterPath = null, mergedModelPath = null, error = null,
+                createdAtMs = now, updatedAtMs = now,
+            )
+        )
+        onLiveChange(PipelineStage.HABILIDADES, "El modelo profesor prepara ejemplos para tu cerebro…", LiveStatusLevel.THINKING)
+        emitActivity(PipelineStage.HABILIDADES, "Generando dataset personal: " + topic, LiveStatusLevel.THINKING)
+        var generatedExamplesCount = 0
+
+        try {
+            val examples = if (localTeacher) {
+                if (!localEngine.isModelLoaded) {
+                    localEngine.loadGguf(localConfig.ggufFileUri, localConfig.contextLength, localConfig.threads).getOrThrow()
+                }
+                val prompt = "Eres un profesor experto que crea datos supervisados para una IA personal.\n" +
+                    "Tema: " + topic + "\nPetición: " + userText + "\n" +
+                    "Genera 8 ejemplos diversos y correctos. Devuelve exclusivamente JSON válido con estructura " +
+                    "{\\"examples\\":[{\\"instruction\\":\\"...\\",\\"input\\":\\"...\\",\\"output\\":\\"...\\"}]}. " +
+                    "Incluye conceptos, procedimientos, casos prácticos y errores frecuentes."
+                val raw = localEngine.generateLocalReply(prompt, agentSpec, recentHistory, maxTokens = 1400).getOrThrow().text
+                brain.parsePersonalTrainingExamples(raw, topic, 8)
+            } else {
+                brain.generatePersonalTrainingExamples(topic, userText, recentHistory, 8)
+            }
+
+            generatedExamplesCount = examples.size
+            val createdAt = System.currentTimeMillis()
+            dao.insertBrainTrainingExamples(examples.map { example ->
+                BrainTrainingExampleEntity(
+                    jobId = jobId, instruction = example.instruction, input = example.input,
+                    output = example.output, source = teacherName, approved = true, createdAtMs = createdAt,
+                )
+            })
+            dao.insertPersonalSkill(
+                PersonalSkillEntity(
+                    name = topic.take(100), description = userText.take(1000),
+                    instructions = examples.take(4).joinToString("\n") { it.instruction + " " + it.input + " -> " + it.output }.take(5000),
+                    enabled = true, createdAtMs = createdAt, updatedAtMs = createdAt,
+                )
+            )
+            dao.insertPersonalMemory(
+                PersonalMemoryEntity(
+                    category = "Conocimiento aprendido",
+                    content = "El usuario pidió aprender: " + topic + ". Dataset con " + examples.size + " ejemplos generado por " + teacherName,
+                    source = "teacher_training", confidence = 0.85f,
+                    createdAtMs = createdAt, lastAccessedAtMs = createdAt,
+                )
+            )
+            dao.updateBrainTrainingJob(jobId, "DATASET_READY", examples.size, null, null, null, null, createdAt)
+
+            val trainer = personalBrainTrainer
+            if (trainer == null || trainer.settings().endpoint.isBlank()) {
+                val reply = "He preparado y guardado en SQLite " + examples.size + " ejemplos sobre **" + topic +
+                    "**, usando como profesor **" + teacherName + "**. También registré esta habilidad en tu cerebro personal.\n\n" +
+                    "Para convertir estos ejemplos en un adaptador LoRA real, configura el servidor de entrenamiento y el identificador Hugging Face del modelo base en Motor de IA → Cerebro personal. El dataset ya está guardado."
+                dao.insertMessage(MessageEntity(sender = MessageSender.AGENT.name, text = reply, timestampMs = System.currentTimeMillis(), toolBadge = "Cerebro personal · dataset listo"))
+                workspace.appendHistorialJson("model", reply)
+                onLiveChange(PipelineStage.IDLE, "Dataset guardado · falta configurar entrenador LoRA", LiveStatusLevel.OK)
+                emitActivity(PipelineStage.IDLE, "Dataset guardado: " + jobId, LiveStatusLevel.OK)
+                return
+            }
+
+            dao.updateBrainTrainingJob(jobId, "TRAINING", examples.size, null, null, null, null, System.currentTimeMillis())
+            onLiveChange(PipelineStage.HABILIDADES, "Entrenando adaptador LoRA para " + topic + "…", LiveStatusLevel.THINKING)
+            emitActivity(PipelineStage.HABILIDADES, "Servidor LoRA: entrenamiento iniciado para " + topic, LiveStatusLevel.THINKING)
+            val result = trainer.train(jobId, topic, baseModelId, 8, examples)
+            val adapterFile = trainer.downloadAdapter(result.adapterUrl, jobId)
+            val modelName = "personal-" + topic.lowercase().replace(Regex("[^a-z0-9]+"), "-").take(32) + ".gguf"
+            val merged = trainer.downloadMergedModel(result.mergedGgufUrl, modelName)
+            val completedAt = System.currentTimeMillis()
+            dao.insertPersonalAdapter(
+                PersonalAdapterEntity(
+                    name = "Personal · " + topic, topic = topic,
+                    baseModelId = baseModelId.ifBlank { trainer.settings().baseModelId },
+                    adapterPath = adapterFile.absolutePath, mergedModelPath = merged.absolutePath,
+                    rank = result.rank, status = "COMPLETED", createdAtMs = completedAt,
+                )
+            )
+            dao.updateBrainTrainingJob(jobId, "COMPLETED", examples.size, result.remoteJobId, adapterFile.absolutePath, merged.absolutePath, null, completedAt)
+            val reply = "Entrenamiento LoRA completado para **" + topic + "**.\n\n" +
+                "- Profesor: " + teacherName + "\n- Ejemplos: " + examples.size + "\n- Rango LoRA: " + result.rank +
+                "\n- Adaptador guardado en el almacenamiento privado.\n- Modelo GGUF combinado descargado: " + merged.fileName +
+                ".\n\nEl GGUF ya puede seleccionarse en la lista de modelos locales. El adaptador se conserva para continuar el entrenamiento en el servidor."
+            dao.insertMessage(MessageEntity(sender = MessageSender.AGENT.name, text = reply, timestampMs = System.currentTimeMillis(), toolBadge = "LoRA · entrenamiento completado"))
+            workspace.appendHistorialJson("model", reply)
+            onLiveChange(PipelineStage.IDLE, "Entrenamiento LoRA completado", LiveStatusLevel.OK)
+            emitActivity(PipelineStage.IDLE, "LoRA completado: " + topic, LiveStatusLevel.OK)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            dao.updateBrainTrainingJob(jobId, "FAILED", generatedExamplesCount, null, null, null, e.localizedMessage ?: "Error desconocido", System.currentTimeMillis())
+            val reply = "No pude completar el entrenamiento de **" + topic + "**: " + (e.localizedMessage ?: "error desconocido") +
+                ". Los ejemplos que ya se hubieran guardado permanecen en SQLite."
+            dao.insertMessage(MessageEntity(sender = MessageSender.AGENT.name, text = reply, timestampMs = System.currentTimeMillis(), toolBadge = "Cerebro personal · error"))
+            workspace.appendHistorialJson("model", reply)
+            onLiveChange(PipelineStage.IDLE, "Entrenamiento no completado", LiveStatusLevel.ERROR)
+            emitActivity(PipelineStage.IDLE, "Error de entrenamiento personal: " + e.localizedMessage, LiveStatusLevel.ERROR)
+        }
+    }
+
+    private fun detectPersonalBrainTrainingTopic(text: String): String? {
+        val lower = text.lowercase()
+        val asksToTrain = listOf("entrena", "enséñale", "enseñale", "ensena", "enseña", "enséñame", "enseñame", "aprende", "adiestra").any { lower.contains(it) }
+        val targetsBrain = listOf("mi ia", "mi i.a", "mi cerebro", "ia personal", "inteligencia artificial personal", "modelo personal", "cerebro personal").any { lower.contains(it) }
+        if (!asksToTrain || !targetsBrain) return null
+        val topic = text.replace(Regex("(?i)entrena(r)?( a)? (mi )?(ia|i\\.a\\.|cerebro|modelo personal)( personal)?( en)?"), "")
+            .replace(Regex("(?i)ens[eé]ñale a mi (ia|cerebro)( personal)?( sobre| en)?"), "")
+            .replace(Regex("(?i)mi (ia|cerebro|modelo personal) (en|sobre)"), "")
+            .trim(' ', '.', ':', '-', '¿', '?')
+        return topic.ifBlank { text }.take(180)
+    }
+
+    private fun isPersonalCorrection(lower: String): Boolean =
+        listOf("corrige", "corrección:", "eso está mal", "eso esta mal", "te equivocaste", "la respuesta correcta", "no, lo correcto", "no es así", "no es asi")
+            .any { lower.startsWith(it) || lower.contains(" " + it) }
+
+    private fun buildPersonalKnowledgeContext(
+        query: String,
+        memories: List<PersonalMemoryEntity>,
+        examples: List<com.example.data.PersonalLearningEntity>,
+        skills: List<PersonalSkillEntity>,
+    ): String {
+        val tokens = Regex("[\\p{L}\\p{N}]{3,}").findAll(query.lowercase()).map { it.value }.toSet()
+        if (tokens.isEmpty()) return ""
+        data class Candidate(val text: String, val score: Int, val time: Long)
+        val candidates = mutableListOf<Candidate>()
+        memories.filter { it.confidence >= 0.3f }.forEach { item ->
+            val words = Regex("[\\p{L}\\p{N}]{3,}").findAll(item.content.lowercase()).map { it.value }.toSet()
+            val score = tokens.count { it in words }
+            if (score > 0) candidates += Candidate("[Memoria/" + item.category + "] " + item.content, score, item.lastAccessedAtMs)
+        }
+        examples.forEach { item ->
+            val combined = item.category + " " + item.input + " " + item.expectedResponse
+            val words = Regex("[\\p{L}\\p{N}]{3,}").findAll(combined.lowercase()).map { it.value }.toSet()
+            val score = tokens.count { it in words }
+            if (score > 0) candidates += Candidate("[Aprendizaje/" + item.category + "] " + item.input + " → " + item.expectedResponse, score, item.createdAtMs)
+        }
+        skills.forEach { item ->
+            val combined = item.name + " " + item.description + " " + item.instructions
+            val words = Regex("[\\p{L}\\p{N}]{3,}").findAll(combined.lowercase()).map { it.value }.toSet()
+            val score = tokens.count { it in words }
+            if (score > 0) candidates += Candidate("[Habilidad/" + item.name + "] " + item.instructions, score, item.updatedAtMs)
+        }
+        return candidates.sortedWith(compareByDescending<Candidate> { it.score }.thenByDescending { it.time })
+            .take(8).joinToString("\n") { it.text.take(900) }.take(5000)
+    }
 
     suspend fun emitActivity(
         stage: PipelineStage,
@@ -80,9 +251,61 @@ class AgentBridge(
                 Quadruple(specDef.await(), memDef.await(), chatDef.await(), cfgDef.await())
             }
 
-            val savedMemoriesText = savedMemories.joinToString("\n") { "- ${it.value}" }
+            var savedMemoriesText = savedMemories.joinToString("\n") { "- ${it.value}" }
             val cleanTurns = buildCleanChatTurns(recentChatRows.drop(1))
             val recentHistory = cleanTurns.joinToString("\n") { (role, txt) -> "$role: ${txt.take(280)}" }
+
+            val personalMemories = dao.getRecentPersonalMemories(160)
+            val personalExamplesForContext = dao.getRecentPersonalLearning(100)
+            val personalSkills = dao.getEnabledPersonalSkills()
+            val rankedPersonalContext = buildPersonalKnowledgeContext(userText, personalMemories, personalExamplesForContext, personalSkills)
+            if (rankedPersonalContext.isNotBlank()) {
+                savedMemoriesText += "\n" + rankedPersonalContext
+            }
+            val enrichedHistory = buildString {
+                append(recentHistory)
+                if (rankedPersonalContext.isNotBlank()) {
+                    append("\n\nMemoria y habilidades personales recuperadas:\n")
+                    append(rankedPersonalContext)
+                }
+            }
+
+            val trainingTopic = detectPersonalBrainTrainingTopic(userText)
+            if (trainingTopic != null) {
+                executePersonalBrainTraining(userText, trainingTopic, agentSpec, enrichedHistory, localCfg, onLiveChange)
+                return
+            }
+
+            if (isPersonalCorrection(lower)) {
+                val previousUser = recentChatRows.drop(1).firstOrNull { it.sender == MessageSender.USER.name }?.text.orEmpty()
+                if (previousUser.isNotBlank()) {
+                    val correctedAt = System.currentTimeMillis()
+                    dao.deprioritizeCorrectedConversationMemory(previousUser.take(100))
+                    val existingKnowledge = dao.findPersonalLearningByInput(previousUser.take(4000))
+                    if (existingKnowledge != null) {
+                        dao.correctPersonalLearning(existingKnowledge.id, "Corrección", userText.take(4000), correctedAt)
+                    } else {
+                        dao.insertPersonalLearning(
+                            com.example.data.PersonalLearningEntity(
+                                category = "Corrección",
+                                input = previousUser.take(4000),
+                                expectedResponse = userText.take(4000),
+                                createdAtMs = correctedAt,
+                            )
+                        )
+                    }
+                    dao.insertPersonalMemory(
+                        PersonalMemoryEntity(
+                            category = "Corrección",
+                            content = "Pregunta: " + previousUser.take(700) + ". Corrección del usuario: " + userText.take(1200),
+                            source = "user_correction",
+                            confidence = 0.95f,
+                            createdAtMs = correctedAt,
+                            lastAccessedAtMs = correctedAt,
+                        )
+                    )
+                }
+            }
 
             // Show current live security filters immediately when asked
             val asksToShowFilters =
@@ -315,7 +538,18 @@ class AgentBridge(
                         }
                 }
                 emitActivity(PipelineStage.HERRAMIENTAS, "llama.cpp → ${localCfg.targetModel}", LiveStatusLevel.THINKING)
-                val res = localEngine.generateLocalReply(userText, agentSpec, recentHistory)
+                val personalExamples = dao.getRecentPersonalLearning(12)
+                val personalContext = personalExamples.asReversed().joinToString("\n") { example ->
+                    "Aprendizaje [${example.category}]\nSituación: ${example.input}\nRespuesta esperada: ${example.expectedResponse}"
+                }
+                val combinedHistory = buildString {
+                    append(recentHistory)
+                    if (personalContext.isNotBlank()) {
+                        append("\n\nConocimientos aprendidos por el usuario (prioriza cuando sean pertinentes):\n")
+                        append(personalContext)
+                    }
+                }
+                val res = localEngine.generateLocalReply(userText, agentSpec, enrichedHistory)
                 res.onSuccess { out ->
                     val badge = String.format(java.util.Locale.US, "llama.cpp · %.1f tok/s", out.tokensPerSecond)
                     val replyText = out.text.ifBlank { "(El modelo local devolvió una respuesta vacía.)" }
@@ -341,7 +575,7 @@ class AgentBridge(
             // Instant local routing avoids a slow extra LLM round-trip for normal chat, math, URLs, and searches
             val localRoute = fastLocalRoute(userText, lower)
             val available = if (localRoute == null) workspace.listAvailableToolsAndSkills() else emptyList()
-            val plan = localRoute ?: brain.planOrder(userText, available, attachmentContent, agentSpec, recentHistory)
+            val plan = localRoute ?: brain.planOrder(userText, available, attachmentContent, agentSpec, enrichedHistory)
 
             when (plan.action) {
                 "CALCULATE" -> {
