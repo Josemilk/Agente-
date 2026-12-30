@@ -36,10 +36,10 @@ class PersonalBrainTrainer(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("personal_brain_trainer", Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder()
-        .connectTimeout(java.time.Duration.ofSeconds(25))
-        .readTimeout(java.time.Duration.ofMinutes(30))
-        .writeTimeout(java.time.Duration.ofMinutes(5))
-        .callTimeout(java.time.Duration.ofMinutes(35))
+        .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(30, java.util.concurrent.TimeUnit.MINUTES)
+        .writeTimeout(5, java.util.concurrent.TimeUnit.MINUTES)
+        .callTimeout(35, java.util.concurrent.TimeUnit.MINUTES)
         .build()
 
     fun settings(): PersonalTrainerSettings = PersonalTrainerSettings(
@@ -88,6 +88,7 @@ class PersonalBrainTrainer(context: Context) {
             .put("topic", topic)
             .put("base_model_id", resolvedBase)
             .put("rank", rank.coerceIn(4, 32))
+            .put("brain_id", prefs.getString("brain_id", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("brain_id", it).apply() })
             .put("examples", rows)
         val request = requestBuilder("${config.endpoint}/v1/train")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
