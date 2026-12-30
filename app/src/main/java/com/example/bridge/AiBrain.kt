@@ -205,7 +205,7 @@ class AiBrain {
         val prompt = buildString {
             appendLine("Clasifica la orden del usuario en JSON.")
             if (memoryHistory.isNotBlank()) {
-                appendLine("Contexto breve:\n${memoryHistory.take(500)}")
+                appendLine("Contexto breve:\n${memoryHistory.take(1800)}")
             }
             if (!attachmentContext.isNullOrBlank()) {
                 appendLine("Archivo adjunto: ${attachmentContext.length} chars.")
@@ -272,12 +272,12 @@ class AiBrain {
             }
             if (savedMemoriesText.isNotBlank()) {
                 appendLine("Datos recordados del usuario:")
-                appendLine(savedMemoriesText.take(600))
+                appendLine(savedMemoriesText.take(2400))
                 appendLine()
             }
             if (chatTurns.isEmpty() && memoryHistory.isNotBlank()) {
                 appendLine("Contexto reciente:")
-                appendLine(memoryHistory.take(900))
+                appendLine(memoryHistory.take(2400))
                 appendLine()
             }
             append(prompt.trim())
