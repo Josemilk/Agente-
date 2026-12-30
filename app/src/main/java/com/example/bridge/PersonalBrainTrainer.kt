@@ -151,16 +151,28 @@ class PersonalBrainTrainer(context: Context) {
             .let { if (it.endsWith(".gguf", true)) it else "$it.gguf" }
         val target = File(dir, safeName)
         val partial = File(dir, "$safeName.part")
-        val request = requestBuilder(url).get().build()
-        client.newCall(request).execute().use { response ->
+        val resumeAt = if (partial.exists()) partial.length() else 0L
+        val builder = requestBuilder(url).get()
+        if (resumeAt > 0L) builder.header("Range", "bytes=$resumeAt-")
+        client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) error("No se pudo descargar el GGUF entrenado: HTTP ${response.code}")
             val body = response.body ?: error("El servidor devolvió un GGUF vacío.")
+            val append = resumeAt > 0L && response.code == 206
+            val startAt = if (append) resumeAt else 0L
+            if (resumeAt > 0L && !append) partial.delete()
+            val bodyLength = body.contentLength()
+            val expectedTotal = if (bodyLength > 0L) bodyLength + startAt else -1L
             body.byteStream().use { input ->
-                partial.outputStream().use { output -> input.copyTo(output) }
+                java.io.FileOutputStream(partial, append).use { output ->
+                    input.copyTo(output, 64 * 1024)
+                    output.fd.sync()
+                }
             }
-            val expected = body.contentLength()
-            if (expected > 0L) require(partial.length() == expected) { "El GGUF combinado llegó incompleto." }
+            if (expectedTotal > 0L) require(partial.length() == expectedTotal) {
+                "El GGUF combinado llegó incompleto: ${partial.length()} de $expectedTotal bytes."
+            }
         }
+        require(partial.length() >= 4L) { "El GGUF combinado está vacío o truncado." }
         val magic = java.io.RandomAccessFile(partial, "r").use { raf ->
             ByteArray(4).also { raf.readFully(it) }.toString(Charsets.US_ASCII)
         }
@@ -172,7 +184,6 @@ class PersonalBrainTrainer(context: Context) {
         }
         target
     }
-
 
     private fun validateArtifactUrl(url: String) {
         val configuredHost = java.net.URI(prefs.getString("endpoint", "").orEmpty()).host
