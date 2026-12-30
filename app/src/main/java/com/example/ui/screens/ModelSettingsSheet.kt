@@ -56,6 +56,7 @@ import com.example.bridge.ModelDownloadState
 import com.example.bridge.PRESET_GGUF_MODELS
 import com.example.bridge.formatBytes
 import com.example.data.LocalModelConfig
+import com.example.data.PersonalLearningEntity
 import com.example.ui.theme.FolderBlueTint
 import com.example.ui.theme.FolderGreenTint
 import com.example.ui.theme.FolderPeachTint
@@ -74,6 +75,7 @@ import com.example.ui.theme.SurfaceWhite
 fun ModelSettingsSheet(
     localConfig: LocalModelConfig,
     installedModels: List<InstalledModelFile>,
+    personalLearning: List<PersonalLearningEntity>,
     downloadState: ModelDownloadState,
     onDismiss: () -> Unit,
     onSwitchToApi: () -> Unit,
@@ -83,6 +85,8 @@ fun ModelSettingsSheet(
     onDeleteInstalled: (InstalledModelFile) -> Unit,
     onPickGguf: (android.net.Uri) -> Unit,
     onOpenLocalFolder: () -> Unit,
+    onSavePersonalLearning: (String, String, String) -> Unit,
+    onDeletePersonalLearning: (Long) -> Unit,
 ) {
     val ggufPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -91,6 +95,9 @@ fun ModelSettingsSheet(
     }
 
     var customUrl by remember { mutableStateOf("") }
+    var learningCategory by remember { mutableStateOf("General") }
+    var learningInput by remember { mutableStateOf("") }
+    var learningResponse by remember { mutableStateOf("") }
     val isApiActive = localConfig.engine != "local_gguf"
     val isDownloading = downloadState is ModelDownloadState.Downloading
 
@@ -112,6 +119,58 @@ fun ModelSettingsSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 color = InkPrimary,
             )
+
+            // User-owned personal learning memory. This stores curated examples in Room/SQLite;
+            // it does not claim to modify neural-network weights or fine-tune the GGUF model.
+            Text("Cerebro personal · aprendizaje desde cero", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+            Text(
+                "Espacio privado del usuario. Guarda ejemplos, correcciones y conocimientos en memoria.db (SQLite, almacenamiento interno). El agente podrá recuperarlos como contexto; no modifica los pesos del modelo GGUF.",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkSecondary,
+            )
+            OutlinedTextField(
+                value = learningCategory,
+                onValueChange = { learningCategory = it },
+                singleLine = true,
+                label = { Text("Categoría") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = learningInput,
+                onValueChange = { learningInput = it },
+                label = { Text("Situación, pregunta o ejemplo") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = learningResponse,
+                onValueChange = { learningResponse = it },
+                label = { Text("Qué debe aprender / respuesta correcta") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    onSavePersonalLearning(learningCategory, learningInput, learningResponse)
+                    learningInput = ""
+                    learningResponse = ""
+                },
+                enabled = learningInput.isNotBlank() && learningResponse.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = ObsidianBlack),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Guardar aprendizaje en SQLite") }
+            if (personalLearning.isNotEmpty()) {
+                Text("Conocimientos guardados: ${personalLearning.size}", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+                personalLearning.take(12).forEach { item ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.category, style = MaterialTheme.typography.labelMedium, color = InkPrimary)
+                            Text(item.input.take(100), style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                        }
+                        IconButton(onClick = { onDeletePersonalLearning(item.id) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar aprendizaje", tint = InkTertiary)
+                        }
+                    }
+                }
+            }
 
             // Active Cloud API card
             Box(
