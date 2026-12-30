@@ -28,6 +28,7 @@ import com.example.data.LiveActivityEvent
 import com.example.data.LiveStatusLevel
 import com.example.data.LocalModelConfig
 import com.example.data.MessageEntity
+import com.example.data.PersonalLearningEntity
 import com.example.data.MessageSender
 import com.example.data.NavTab
 import com.example.data.PipelineStage
@@ -114,6 +115,31 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     val activityLogs: StateFlow<List<LiveActivityEvent>> = dao.observeLogs()
         .map { list -> list.map { it.toModel() } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val personalLearning: StateFlow<List<PersonalLearningEntity>> = dao.observePersonalLearning()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun savePersonalLearning(category: String, userInput: String, expectedResponse: String) {
+        val cleanCategory = category.trim().ifBlank { "General" }.take(80)
+        val cleanInput = userInput.trim().take(4000)
+        val cleanResponse = expectedResponse.trim().take(4000)
+        if (cleanInput.isBlank() || cleanResponse.isBlank()) return
+        viewModelScope.launch {
+            dao.insertPersonalLearning(
+                PersonalLearningEntity(
+                    category = cleanCategory,
+                    input = cleanInput,
+                    expectedResponse = cleanResponse,
+                    createdAtMs = System.currentTimeMillis(),
+                )
+            )
+            bridge.emitActivity(PipelineStage.HABILIDADES, "Aprendizaje personal guardado en SQLite", LiveStatusLevel.OK)
+        }
+    }
+
+    fun deletePersonalLearning(id: Long) {
+        viewModelScope.launch { dao.deletePersonalLearning(id) }
+    }
 
     init {
         viewModelScope.launch {
