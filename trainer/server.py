@@ -208,6 +208,11 @@ def run_training(payload: TrainRequest) -> None:
         train_rows = historical[-REPLAY_LIMIT:]
         if len(train_rows) < 2 or not eval_rows:
             raise RuntimeError("No hay suficientes ejemplos para entrenamiento y validación.")
+        # Persist the holdout even when this candidate is rejected, so later runs
+        # are evaluated against exactly the same examples.
+        validation_file.parent.mkdir(parents=True, exist_ok=True)
+        validation_file.write_text("".join(json.dumps(x, ensure_ascii=False) + "\\n"
+                                           for x in eval_rows), encoding="utf-8")
 
         eos = tokenizer.eos_token or ""
         train_ds = Dataset.from_list([{"text": format_row(x, eos)} for x in train_rows])
