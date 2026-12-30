@@ -78,12 +78,12 @@ sealed interface ModelDownloadState {
 }
 
 /**
- * Real OkHttp streaming downloader & local GGUF installer storing files in filesDir/models/.
+ * Real OkHttp streaming downloader & local GGUF installer storing models in app-specific external storage when available.
  */
 class ModelDownloader(private val context: Context) {
 
     val modelsDir: File
-        get() = File(context.filesDir, "models").apply { mkdirs() }
+        get() = ModelStorage.modelsDir(context)
 
     private val client = OkHttpClient.Builder()
         .followRedirects(true)
@@ -99,16 +99,17 @@ class ModelDownloader(private val context: Context) {
     private var activeCall: okhttp3.Call? = null
 
     fun listInstalled(): List<InstalledModelFile> =
-        modelsDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) && it.length() > 0L }
-            ?.sortedByDescending { it.lastModified() }
-            ?.map { InstalledModelFile(it.name, it.absolutePath, it.length()) }
-            .orEmpty()
+        (modelsDir.listFiles().orEmpty().asList() +
+            ModelStorage.legacyInternalModelsDir(context).listFiles().orEmpty().asList())
+            .filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) && it.length() > 0L }
+            .distinctBy { it.name }
+            .sortedByDescending { it.lastModified() }
+            .map { InstalledModelFile(it.name, it.absolutePath, it.length()) }
 
     fun deleteModel(fileName: String): Boolean {
         val clean = File(fileName).name
-        val target = File(modelsDir, clean)
-        return if (target.exists()) target.delete() else false
+        val targets = listOf(File(modelsDir, clean), File(ModelStorage.legacyInternalModelsDir(context), clean))
+        return targets.any { it.exists() && it.delete() }
     }
 
     fun cancelActiveDownload() {
