@@ -171,26 +171,45 @@ def run_training(payload: TrainRequest) -> None:
                 use_gradient_checkpointing="unsloth", random_state=3407,
             )
 
-        # Replay examples from this brain + base model + topic to reduce forgetting.
+        # Replay only training examples. Keep a separate frozen holdout that is
+        # never added to the optimizer dataset on later incremental runs.
         history_file = brain_model_dir / "replay.jsonl"
-        historical: list[dict[str, str]] = []
-        if history_file.is_file():
-            for line in history_file.read_text(encoding="utf-8").splitlines():
-                try:
-                    row = json.loads(line)
-                    if all(k in row for k in ("instruction", "input", "output")):
-                        historical.append(row)
-                except ValueError:
-                    continue
+        validation_file = brain_model_dir / "validation.jsonl"
+
+        def read_jsonl(path: Path) -> list[dict[str, str]]:
+            rows: list[dict[str, str]] = []
+            if path.is_file():
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    try:
+                        row = json.loads(line)
+                        if all(k in row for k in ("instruction", "input", "output")):
+                            rows.append(row)
+                    except ValueError:
+                        continue
+            return rows
+
+        historical = read_jsonl(history_file)
+        eval_rows = read_jsonl(validation_file)
         current = [item.model_dump() for item in payload.examples]
-        known = {json.dumps(x, sort_keys=True, ensure_ascii=False) for x in historical}
-        fresh = [x for x in current if json.dumps(x, sort_keys=True, ensure_ascii=False) not in known]
-        combined = (historical + fresh)[-REPLAY_LIMIT:]
-        # Stable holdout: evaluate on the same tail slice on every successive run.
-        eval_count = max(1, min(len(combined) // 5, 100))
-        train_rows, eval_rows = combined[:-eval_count], combined[-eval_count:]
-        if len(train_rows) < 2:
-            raise RuntimeError("No hay suficientes ejemplos de entrenamiento tras separar validación.")
+        known = {json.dumps(x, sort_keys=True, ensure_ascii=False)
+                 for x in historical + eval_rows}
+        fresh = [x for x in current
+                 if json.dumps(x, sort_keys=True, ensure_ascii=False) not in known]
+
+        if not eval_rows:
+            # Establish the validation set once; subsequent jobs never rotate it.
+            seed_rows = historical + fresh
+            eval_count = max(1, min(len(seed_rows) // 5, 100))
+            historical = seed_rows[:-eval_count]
+            eval_rows = seed_rows[-eval_count:]
+        else:
+            historical = historical + fresh
+
+        train_rows = (historical + fresh if eval_rows and not history_file.exists()
+                      else historical)
+        train_rows = train_rows[-REPLAY_LIMIT:]
+        if len(train_rows) < 2 or not eval_rows:
+            raise RuntimeError("No hay suficientes ejemplos para entrenamiento y validación.")
 
         eos = tokenizer.eos_token or ""
         train_ds = Dataset.from_list([{"text": format_row(x, eos)} for x in train_rows])
