@@ -129,7 +129,7 @@ class PersonalBrainTrainer(context: Context) {
 
     suspend fun downloadAdapter(url: String, jobId: String): File = withContext(Dispatchers.IO) {
         validateArtifactUrl(url)
-        val dir = File(app.filesDir, "personal_brain/adapters").apply { mkdirs() }
+        val dir = ModelStorage.adaptersDir(app)
         val target = File(dir, "$jobId-adapter.zip")
         val request = requestBuilder(url).get().build()
         client.newCall(request).execute().use { response ->
@@ -146,7 +146,7 @@ class PersonalBrainTrainer(context: Context) {
 
     suspend fun downloadMergedModel(url: String, fileName: String): File = withContext(Dispatchers.IO) {
         validateArtifactUrl(url)
-        val dir = File(app.filesDir, "models").apply { mkdirs() }
+        val dir = ModelStorage.modelsDir(app)
         val safeName = File(fileName).name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .let { if (it.endsWith(".gguf", true)) it else "$it.gguf" }
         val target = File(dir, safeName)
