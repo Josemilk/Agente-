@@ -157,7 +157,7 @@ class AgentBridge(
 
     private fun detectPersonalBrainTrainingTopic(text: String): String? {
         val lower = text.lowercase()
-        val asksToTrain = listOf("entrena", "enséñale", "enseñale", "ensena", "aprende", "adiestra").any { lower.contains(it) }
+        val asksToTrain = listOf("entrena", "enséñale", "enseñale", "ensena", "enseña", "enséñame", "enseñame", "aprende", "adiestra").any { lower.contains(it) }
         val targetsBrain = listOf("mi ia", "mi i.a", "mi cerebro", "ia personal", "inteligencia artificial personal", "modelo personal", "cerebro personal").any { lower.contains(it) }
         if (!asksToTrain || !targetsBrain) return null
         val topic = text.replace(Regex("(?i)entrena(r)?( a)? (mi )?(ia|i\\.a\\.|cerebro|modelo personal)( personal)?( en)?"), "")
