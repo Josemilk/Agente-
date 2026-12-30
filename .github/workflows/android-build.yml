@@ -55,7 +55,9 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Check trainer Python syntax
-        run: python -m py_compile trainer/server.py
+        run: |
+          python -m py_compile trainer/server.py
+          python -m py_compile trainer/kaggle_kernel/main.py
 
       - name: Run Android unit tests and compile debug APK
         run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
