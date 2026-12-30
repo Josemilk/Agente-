@@ -315,7 +315,18 @@ class AgentBridge(
                         }
                 }
                 emitActivity(PipelineStage.HERRAMIENTAS, "llama.cpp → ${localCfg.targetModel}", LiveStatusLevel.THINKING)
-                val res = localEngine.generateLocalReply(userText, agentSpec, recentHistory)
+                val personalExamples = dao.getRecentPersonalLearning(12)
+                val personalContext = personalExamples.asReversed().joinToString("\n") { example ->
+                    "Aprendizaje [${example.category}]\nSituación: ${example.input}\nRespuesta esperada: ${example.expectedResponse}"
+                }
+                val combinedHistory = buildString {
+                    append(recentHistory)
+                    if (personalContext.isNotBlank()) {
+                        append("\n\nConocimientos aprendidos por el usuario (prioriza cuando sean pertinentes):\n")
+                        append(personalContext)
+                    }
+                }
+                val res = localEngine.generateLocalReply(userText, agentSpec, combinedHistory)
                 res.onSuccess { out ->
                     val badge = String.format(java.util.Locale.US, "llama.cpp · %.1f tok/s", out.tokensPerSecond)
                     val replyText = out.text.ifBlank { "(El modelo local devolvió una respuesta vacía.)" }
