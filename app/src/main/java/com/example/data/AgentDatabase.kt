@@ -273,7 +273,6 @@ abstract class AgentDatabase : RoomDatabase() {
                 db.execSQL("CREATE TABLE IF NOT EXISTS personal_skills (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, instructions TEXT NOT NULL, enabled INTEGER NOT NULL, createdAtMs INTEGER NOT NULL, updatedAtMs INTEGER NOT NULL)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS brain_training_jobs (id TEXT NOT NULL PRIMARY KEY, topic TEXT NOT NULL, userRequest TEXT NOT NULL, teacherModel TEXT NOT NULL, baseModelId TEXT NOT NULL, status TEXT NOT NULL, examplesCount INTEGER NOT NULL, remoteJobId TEXT, adapterPath TEXT, mergedModelPath TEXT, error TEXT, createdAtMs INTEGER NOT NULL, updatedAtMs INTEGER NOT NULL)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS brain_training_examples (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, jobId TEXT NOT NULL, instruction TEXT NOT NULL, input TEXT NOT NULL, output TEXT NOT NULL, source TEXT NOT NULL, approved INTEGER NOT NULL, createdAtMs INTEGER NOT NULL)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_brain_training_examples_jobId ON brain_training_examples(jobId)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS personal_adapters (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, topic TEXT NOT NULL, baseModelId TEXT NOT NULL, adapterPath TEXT NOT NULL, mergedModelPath TEXT, rank INTEGER NOT NULL, status TEXT NOT NULL, createdAtMs INTEGER NOT NULL)")
             }
         }
