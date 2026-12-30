@@ -198,6 +198,9 @@ interface AgentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPersonalMemory(entity: PersonalMemoryEntity): Long
 
+    @Query("UPDATE personal_memories SET confidence = 0.1 WHERE source = 'conversation' AND content LIKE '%' || :queryFragment || '%'")
+    suspend fun deprioritizeCorrectedConversationMemory(queryFragment: String)
+
     @Query("SELECT * FROM personal_memories ORDER BY createdAtMs DESC LIMIT 200")
     fun observePersonalMemories(): Flow<List<PersonalMemoryEntity>>
 
