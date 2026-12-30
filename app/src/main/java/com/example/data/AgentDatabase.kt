@@ -180,6 +180,12 @@ interface AgentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPersonalLearning(entity: PersonalLearningEntity): Long
 
+    @Query("SELECT * FROM personal_learning WHERE input = :input ORDER BY createdAtMs DESC LIMIT 1")
+    suspend fun findPersonalLearningByInput(input: String): PersonalLearningEntity?
+
+    @Query("UPDATE personal_learning SET category = :category, expectedResponse = :correctedResponse, createdAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun correctPersonalLearning(id: Long, category: String, correctedResponse: String, updatedAtMs: Long)
+
     @Query("DELETE FROM personal_learning WHERE id = :id")
     suspend fun deletePersonalLearning(id: Long)
 
