@@ -51,6 +51,13 @@ data class AgentPlanDecision(
     val reason: String,
 )
 
+
+data class PersonalTrainingDraft(
+    val instruction: String,
+    val input: String,
+    val output: String,
+)
+
 class AiBrain {
 
     private val chatSystemPrompt = content {
@@ -338,6 +345,55 @@ class AiBrain {
         return normalized.takeLast(8).map { (role, text) ->
             content(role) { text(text) }
         }
+    }
+
+
+    /**
+     * Uses the already-trained cloud teacher to create supervised examples.
+     * These examples are stored first; they are not treated as trained weights.
+     */
+    suspend fun generatePersonalTrainingExamples(
+        topic: String,
+        userRequest: String,
+        conversationContext: String,
+        count: Int = 8,
+    ): List<PersonalTrainingDraft> {
+        val prompt = buildString {
+            appendLine("Actúa como profesor experto y generador de datos de entrenamiento supervisado para una IA personal.")
+            appendLine("Tema que el usuario quiere enseñar: $topic")
+            appendLine("Petición exacta: $userRequest")
+            if (conversationContext.isNotBlank()) appendLine("Contexto disponible:\n${conversationContext.take(2500)}")
+            appendLine("Genera $count ejemplos diversos, precisos y útiles. No inventes datos que requieran actualidad o fuentes no disponibles.")
+            appendLine("Devuelve EXCLUSIVAMENTE un JSON válido con esta estructura: {\\"examples\\":[{\\"instruction\\":\\"...\\",\\"input\\":\\"...\\",\\"output\\":\\"...\\"}]}")
+            appendLine("Cada output debe ser una respuesta ideal que enseñe el tema. Incluye definiciones, casos prácticos, límites y correcciones comunes.")
+        }
+        val raw = runWithFallback(
+            primary = primaryChat,
+            fallback = fallbackChat,
+            primaryTimeoutMs = 45_000L,
+            fallbackTimeoutMs = 60_000L,
+        ) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk -> sb.append(chunk.text.orEmpty()) }
+            sb.toString()
+        }
+        val jsonText = raw.substringAfter("{", "").let { if (it.isBlank()) raw else "{$it" }
+        val json = runCatching { JSONObject(jsonText) }.getOrElse {
+            val arrayText = raw.substringAfter("[", "").substringBeforeLast("]", "")
+            JSONObject().put("examples", org.json.JSONArray("[$arrayText]"))
+        }
+        val array = json.optJSONArray("examples") ?: org.json.JSONArray()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val instruction = item.optString("instruction").trim()
+            val input = item.optString("input").trim()
+            val output = item.optString("output").trim()
+            if (output.isBlank()) null else PersonalTrainingDraft(
+                instruction = instruction.ifBlank { "Responde correctamente sobre $topic." },
+                input = input.ifBlank { topic },
+                output = output,
+            )
+        }.take(count.coerceIn(1, 24))
     }
 
     suspend fun generatePythonToolCode(
