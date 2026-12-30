@@ -184,7 +184,7 @@ class AgentBridge(
         if (tokens.isEmpty()) return ""
         data class Candidate(val text: String, val score: Int, val time: Long)
         val candidates = mutableListOf<Candidate>()
-        memories.forEach { item ->
+        memories.filter { it.confidence >= 0.3f }.forEach { item ->
             val words = Regex("[\\p{L}\\p{N}]{3,}").findAll(item.content.lowercase()).map { it.value }.toSet()
             val score = tokens.count { it in words }
             if (score > 0) candidates += Candidate("[Memoria/" + item.category + "] " + item.content, score, item.lastAccessedAtMs)
@@ -280,6 +280,7 @@ class AgentBridge(
                 val previousUser = recentChatRows.drop(1).firstOrNull { it.sender == MessageSender.USER.name }?.text.orEmpty()
                 if (previousUser.isNotBlank()) {
                     val correctedAt = System.currentTimeMillis()
+                    dao.deprioritizeCorrectedConversationMemory(previousUser.take(100))
                     val existingKnowledge = dao.findPersonalLearningByInput(previousUser.take(4000))
                     if (existingKnowledge != null) {
                         dao.correctPersonalLearning(existingKnowledge.id, "Corrección", userText.take(4000), correctedAt)
