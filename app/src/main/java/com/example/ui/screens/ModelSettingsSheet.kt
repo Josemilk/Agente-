@@ -57,6 +57,9 @@ import com.example.bridge.PRESET_GGUF_MODELS
 import com.example.bridge.formatBytes
 import com.example.data.LocalModelConfig
 import com.example.data.PersonalLearningEntity
+import com.example.data.BrainTrainingJobEntity
+import com.example.data.PersonalAdapterEntity
+import com.example.bridge.PersonalTrainerSettings
 import com.example.ui.theme.FolderBlueTint
 import com.example.ui.theme.FolderGreenTint
 import com.example.ui.theme.FolderPeachTint
@@ -76,6 +79,9 @@ fun ModelSettingsSheet(
     localConfig: LocalModelConfig,
     installedModels: List<InstalledModelFile>,
     personalLearning: List<PersonalLearningEntity>,
+    trainingJobs: List<BrainTrainingJobEntity>,
+    personalAdapters: List<PersonalAdapterEntity>,
+    trainerSettings: PersonalTrainerSettings,
     downloadState: ModelDownloadState,
     onDismiss: () -> Unit,
     onSwitchToApi: () -> Unit,
@@ -87,6 +93,7 @@ fun ModelSettingsSheet(
     onOpenLocalFolder: () -> Unit,
     onSavePersonalLearning: (String, String, String) -> Unit,
     onDeletePersonalLearning: (Long) -> Unit,
+    onSaveTrainerSettings: (String, String, String) -> Unit,
 ) {
     val ggufPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -98,6 +105,9 @@ fun ModelSettingsSheet(
     var learningCategory by remember { mutableStateOf("General") }
     var learningInput by remember { mutableStateOf("") }
     var learningResponse by remember { mutableStateOf("") }
+    var trainerEndpoint by remember(trainerSettings.endpoint) { mutableStateOf(trainerSettings.endpoint) }
+    var baseModelId by remember(trainerSettings.baseModelId) { mutableStateOf(trainerSettings.baseModelId) }
+    var trainerToken by remember { mutableStateOf("") }
     val isApiActive = localConfig.engine != "local_gguf"
     val isDownloading = downloadState is ModelDownloadState.Downloading
 
@@ -169,6 +179,66 @@ fun ModelSettingsSheet(
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar aprendizaje", tint = InkTertiary)
                         }
                     }
+                }
+            }
+
+
+            Text("Entrenamiento LoRA progresivo", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+            Text(
+                "En el chat puedes escribir: «Entrena mi IA personal en [tema]». El modelo profesor activo genera ejemplos y los guarda en SQLite. Para entrenar pesos LoRA reales necesitas un servidor con GPU; aquí se envían los ejemplos y se recibe el modelo GGUF combinado.",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkSecondary,
+            )
+            OutlinedTextField(
+                value = trainerEndpoint,
+                onValueChange = { trainerEndpoint = it },
+                singleLine = true,
+                label = { Text("URL del servidor LoRA (HTTPS)") },
+                placeholder = { Text("https://tu-servidor/v1") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = baseModelId,
+                onValueChange = { baseModelId = it },
+                singleLine = true,
+                label = { Text("Modelo base Hugging Face") },
+                placeholder = { Text("Qwen/Qwen2.5-1.5B-Instruct") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = trainerToken,
+                onValueChange = { trainerToken = it },
+                singleLine = true,
+                label = { Text(if (trainerSettings.hasToken) "Token API (guardado; vacío para conservarlo)" else "Token API del servidor") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    onSaveTrainerSettings(trainerEndpoint, baseModelId, trainerToken)
+                    trainerToken = ""
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ObsidianBlack),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Guardar configuración del entrenador") }
+
+            if (trainingJobs.isNotEmpty()) {
+                Text("Historial de entrenamiento", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+                trainingJobs.take(8).forEach { job ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Text(job.topic + " · " + job.status, style = MaterialTheme.typography.bodyMedium, color = InkPrimary)
+                        Text(job.teacherModel + " · " + job.examplesCount + " ejemplos", style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                        if (!job.error.isNullOrBlank()) Text(job.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            if (personalAdapters.isNotEmpty()) {
+                Text("Adaptadores personales", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+                personalAdapters.take(8).forEach { adapter ->
+                    Text(
+                        adapter.name + " · LoRA r" + adapter.rank + " · " + adapter.status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary,
+                    )
                 }
             }
 
