@@ -194,7 +194,7 @@ fun ModelSettingsSheet(
                 onValueChange = { trainerEndpoint = it },
                 singleLine = true,
                 label = { Text("URL del servidor LoRA (HTTPS)") },
-                placeholder = { Text("https://tu-servidor/v1") },
+                placeholder = { Text("https://tu-servidor") },
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
