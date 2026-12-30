@@ -134,7 +134,7 @@ fun ModelSettingsSheet(
             // it does not claim to modify neural-network weights or fine-tune the GGUF model.
             Text("Cerebro personal · aprendizaje desde cero", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
             Text(
-                "Espacio privado del usuario. Guarda ejemplos, correcciones y conocimientos en memoria.db (SQLite, almacenamiento interno). El agente podrá recuperarlos como contexto; no modifica los pesos del modelo GGUF.",
+                "Espacio privado del usuario. Guarda conversaciones, correcciones, ejemplos y habilidades en memoria.db (SQLite). Con un entrenador GPU configurado, también crea adaptadores LoRA progresivos para especializar un modelo base.",
                 style = MaterialTheme.typography.bodySmall,
                 color = InkSecondary,
             )
