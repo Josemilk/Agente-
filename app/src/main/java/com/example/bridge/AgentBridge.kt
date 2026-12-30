@@ -75,7 +75,7 @@ class AgentBridge(
                 val prompt = "Eres un profesor experto que crea datos supervisados para una IA personal.\n" +
                     "Tema: " + topic + "\nPetición: " + userText + "\n" +
                     "Genera 8 ejemplos diversos y correctos. Devuelve exclusivamente JSON válido con estructura " +
-                    "{\\"examples\\":[{\\"instruction\\":\\"...\\",\\"input\\":\\"...\\",\\"output\\":\\"...\\"}]}. " +
+                    "{\"examples\":[{\"instruction\":\"...\",\"input\":\"...\",\"output\":\"...\"}]}. " +
                     "Incluye conceptos, procedimientos, casos prácticos y errores frecuentes."
                 val raw = localEngine.generateLocalReply(prompt, agentSpec, recentHistory, maxTokens = 1400).getOrThrow().text
                 brain.parsePersonalTrainingExamples(raw, topic, 8)
@@ -139,7 +139,7 @@ class AgentBridge(
             dao.updateBrainTrainingJob(jobId, "COMPLETED", examples.size, result.remoteJobId, adapterFile.absolutePath, merged.absolutePath, null, completedAt)
             val reply = "Entrenamiento LoRA completado para **" + topic + "**.\n\n" +
                 "- Profesor: " + teacherName + "\n- Ejemplos: " + examples.size + "\n- Rango LoRA: " + result.rank +
-                "\n- Adaptador guardado en el almacenamiento privado.\n- Modelo GGUF combinado descargado: " + merged.fileName +
+                "\n- Adaptador guardado en el almacenamiento privado.\n- Modelo GGUF combinado descargado: " + merged.name +
                 ".\n\nEl GGUF ya puede seleccionarse en la lista de modelos locales. El adaptador se conserva para continuar el entrenamiento en el servidor."
             dao.insertMessage(MessageEntity(sender = MessageSender.AGENT.name, text = reply, timestampMs = System.currentTimeMillis(), toolBadge = "LoRA · entrenamiento completado"))
             workspace.appendHistorialJson("model", reply)

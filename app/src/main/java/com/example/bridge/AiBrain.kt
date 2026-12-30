@@ -364,7 +364,7 @@ class AiBrain {
             appendLine("Petición exacta: $userRequest")
             if (conversationContext.isNotBlank()) appendLine("Contexto disponible:\n${conversationContext.take(2500)}")
             appendLine("Genera $count ejemplos diversos, precisos y útiles. No inventes datos que requieran actualidad o fuentes no disponibles.")
-            appendLine("Devuelve EXCLUSIVAMENTE JSON válido: {\\"examples\\":[{\\"instruction\\":\\"...\\",\\"input\\":\\"...\\",\\"output\\":\\"...\\"}]}")
+            appendLine("Devuelve EXCLUSIVAMENTE JSON válido: {\"examples\":[{\"instruction\":\"...\",\"input\":\"...\",\"output\":\"...\"}]}")
             appendLine("Cada output debe ser una respuesta ideal que enseñe el tema. Incluye definiciones, casos prácticos, límites y correcciones comunes.")
         }
         val raw = runWithFallback(
