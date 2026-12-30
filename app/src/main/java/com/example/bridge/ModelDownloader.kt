@@ -144,6 +144,7 @@ class ModelDownloader(private val context: Context) {
             if (resumeAt > 0L) requestBuilder.header("Range", "bytes=$resumeAt-")
             val call = client.newCall(requestBuilder.build())
             activeCall = call
+            var expectedTotal = -1L
 
             call.execute().use { response ->
                 if (!response.isSuccessful) {
@@ -157,6 +158,7 @@ class ModelDownloader(private val context: Context) {
                 if (resumeAt > 0L && !append) partFile.delete()
                 val bodyLength = body.contentLength()
                 val total = if (bodyLength > 0L) bodyLength + startAt else -1L
+                expectedTotal = total
                 var readTotal = startAt
                 var lastPct = -1
                 var lastUiUpdateMs = 0L
@@ -189,8 +191,8 @@ class ModelDownloader(private val context: Context) {
             }
 
             require(partFile.exists() && partFile.length() >= 4L) { "Descarga incompleta: el archivo está vacío o truncado" }
-            if (total > 0L) require(partFile.length() == total) {
-                "Descarga incompleta: ${formatBytes(partFile.length())} de ${formatBytes(total)}"
+            if (expectedTotal > 0L) require(partFile.length() == expectedTotal) {
+                "Descarga incompleta: ${formatBytes(partFile.length())} de ${formatBytes(expectedTotal)}"
             }
             val magic = java.io.RandomAccessFile(partFile, "r").use { raf ->
                 ByteArray(4).also { raf.readFully(it) }.toString(Charsets.US_ASCII)
