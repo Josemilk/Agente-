@@ -307,18 +307,18 @@ class AgentBridge(
                 }
             }
 
-            // Show current live security filters immediately when asked
+                        // Show current live security policy when asked
             val asksToShowFilters =
-                (lower.contains("filtro") || lower.contains("prohibido") || lower.contains("bloqueado")) &&
-                    (lower.contains("muestra") || lower.contains("ver ") || lower.contains("cuál") ||
-                        lower.contains("cual") || lower.contains("dime") || lower.contains("lista"))
+                lower.contains("restricciones") ||
+                    lower.contains("restricción") ||
+                    lower.contains("restriccion") ||
+                    ((lower.contains("filtro") || lower.contains("prohibido") || lower.contains("bloqueado") ||
+                        lower.contains("política") || lower.contains("politica")) &&
+                        (lower.contains("muestra") || lower.contains("ver ") || lower.contains("cuál") ||
+                            lower.contains("cual") || lower.contains("dime") || lower.contains("lista") ||
+                            lower.contains("revisa") || lower.contains("mostrar")))
             if (asksToShowFilters) {
-                val blocked = workspace.readBlockedRules()
-                val msg = if (blocked.isEmpty()) {
-                    "Ahora mismo no hay módulos bloqueados en `taller/probador.py`.\n\nPuedes pedirme agregar uno (ej. «bloquea `socket`») o añadir una regla a `agente.md`."
-                } else {
-                    "Filtros activos en `taller/probador.py`:\n• ${blocked.joinToString("\n• ")}\n\nPara cambiarlos dime qué quieres permitir o bloquear y te pediré permiso antes de editarlos."
-                }
+                val msg = workspace.describePolicy()
                 dao.insertMessage(
                     MessageEntity(
                         sender = MessageSender.AGENT.name,
@@ -331,7 +331,7 @@ class AgentBridge(
                 return
             }
 
-            // Approval-gated security filter edits (probador.py PROHIBIDO & agente.md rules)
+// Approval-gated security filter edits (probador.py PROHIBIDO & agente.md rules)
             val filterProposal = detectSecurityFilterEdit(userText, lower)
             if (filterProposal != null) {
                 insertApprovalRequest(
@@ -753,7 +753,40 @@ class AgentBridge(
                 note = recheck.second
             }
 
-            // Step 6: Show created code & ask permission to move to habilidades/
+            // Step 6: If blocked by a live policy rule, ask user to lift that restriction first.
+            val blockedToken = Regex("(?i)(?:Bloqueado por filtro de seguridad:|Import prohibido:|Uso prohibido:)\\s*([a-zA-Z_][\\w]*)")
+                .find(note)
+                ?.groupValues
+                ?.getOrNull(1)
+            if (!ok && !blockedToken.isNullOrBlank()) {
+                val question =
+                    "Al crear **${approval.toolName}** me frenó la restricción **`$blockedToken`** de `policy.json`.\n\n" +
+                        "Nota del probador: $note\n\n" +
+                        "¿Me autorizas a **quitar `$blockedToken`** de la política? " +
+                        "No modifico nada sin tu OK. Después puedes volver a pedir la habilidad."
+                onLiveChange(PipelineStage.APROBACION, "Esperando permiso para quitar restricción $blockedToken…", LiveStatusLevel.WORKSHOP)
+                emitActivity(PipelineStage.APROBACION, "Restricción activa: $blockedToken", LiveStatusLevel.WORKSHOP)
+                dao.insertMessage(
+                    MessageEntity(
+                        sender = MessageSender.AGENT.name,
+                        text = question,
+                        timestampMs = System.currentTimeMillis(),
+                        toolBadge = "policy.json",
+                        approvalToolName = "Permitir $blockedToken",
+                        approvalDescription = "Quitar '$blockedToken' de policy.json",
+                        approvalOriginalPrompt = approval.originalPrompt,
+                        approvalKind = ApprovalKind.EDIT_SECURITY_FILTER.name,
+                        approvalStatus = ApprovalStatus.PENDING.name,
+                        approvalCode = code,
+                        approvalValidationNote = note,
+                        modelDownloadUrl = "REMOVE|$blockedToken",
+                    )
+                )
+                workspace.appendHistorialJson("model", question)
+                return
+            }
+
+            // Step 7: Show created code & ask permission to move to habilidades/
             val statusText = if (ok) {
                 "Creé y validé **${approval.toolName}** en `taller/`. ¿La muevo a `habilidades/` para que quede aprendida para siempre?"
             } else {
@@ -761,7 +794,11 @@ class AgentBridge(
             }
 
             onLiveChange(PipelineStage.APROBACION, "Esperando permiso para mover ${approval.toolName}…", LiveStatusLevel.OK)
-            emitActivity(PipelineStage.APROBACION, "Listo en taller/: ${approval.toolName} (${if (ok) "OK" else "revisar"})", if (ok) LiveStatusLevel.OK else LiveStatusLevel.WORKSHOP)
+            emitActivity(
+                PipelineStage.APROBACION,
+                "Listo en taller/: ${approval.toolName} (${if (ok) "OK" else "revisar"})",
+                if (ok) LiveStatusLevel.OK else LiveStatusLevel.WORKSHOP,
+            )
 
             dao.insertMessage(
                 MessageEntity(
@@ -1054,7 +1091,7 @@ class AgentBridge(
                 res.fold(
                     onSuccess = { list ->
                         emitActivity(PipelineStage.PROBADOR, "Filtro actualizado: permitido \"$value\"", LiveStatusLevel.OK)
-                        "Listo. Eliminé **`$value`** de `taller/probador.py`. Filtros activos ahora: ${if (list.isEmpty()) "ninguno" else list.joinToString(", ")}."
+                        "Listo. Eliminé **`$value`** de `policy.json` (y sincronisé `taller/probador.py`). Filtros activos ahora: ${if (list.isEmpty()) "ninguno" else list.joinToString(", ")}."
                     },
                     onFailure = { "No pude editar los filtros: ${it.localizedMessage}" },
                 )
@@ -1064,7 +1101,7 @@ class AgentBridge(
                 res.fold(
                     onSuccess = { list ->
                         emitActivity(PipelineStage.PROBADOR, "Filtro actualizado: bloqueado \"$value\"", LiveStatusLevel.OK)
-                        "Listo. Agregué **`$value`** a `taller/probador.py`. Filtros activos ahora: ${list.joinToString(", ")}."
+                        "Listo. Agregué **`$value`** a `policy.json` (y sincronisé `taller/probador.py`). Filtros activos ahora: ${list.joinToString(", ")}."
                     },
                     onFailure = { "No pude editar los filtros: ${it.localizedMessage}" },
                 )
@@ -1227,38 +1264,57 @@ class AgentBridge(
             .containsMatchIn(lower) &&
             Regex("\\b(herramienta|habilidad|script|módulo|modulo|función|funcion|app|aplicación|aplicacion|apk)\\b")
                 .containsMatchIn(lower)
-        if (isCreationOrder && !lower.contains("filtro") && !lower.contains("probador")) return null
+        if (isCreationOrder && !lower.contains("filtro") && !lower.contains("probador") && !lower.contains("restric")) return null
 
         val explicitSecurityContext = lower.contains("filtro") ||
             lower.contains("probador") ||
             lower.contains("seguridad") ||
             lower.contains("regla") ||
-            lower.contains("prohibido")
+            lower.contains("prohibido") ||
+            lower.contains("restricción") ||
+            lower.contains("restriccion") ||
+            lower.contains("restricciones") ||
+            lower.contains("política") ||
+            lower.contains("politica") ||
+            lower.contains("policy")
 
-        val directCommand = Regex("^\\s*(?:bloquea|bloquear|desbloquea|desbloquear|permite|permitir|prohibe|prohíbe)\\s+").containsMatchIn(lower)
+        val directCommand = Regex("^\\s*(?:bloquea|bloquear|desbloquea|desbloquear|permite|permitir|prohibe|prohíbe|quita|elimina)\\s+").containsMatchIn(lower)
         if (!explicitSecurityContext && !directCommand) return null
 
-        val removeMatch = Regex("(?i)(?:quita|elimina|saca|remueve|desbloquea|desbloquear|permite|permitir)\\s+(?:el\\s+|la\\s+|a\\s+)?[`'\"]?([a-zA-Z_][a-zA-Z0-9_]*)[`'\"]?(?:\\s+(?:de|en)\\s+(?:los\\s+|tus\\s+)?filtros?)?").find(userText)
-        if (removeMatch != null && (explicitSecurityContext || lower.startsWith("desbloquea") || lower.startsWith("permite"))) {
+        val stopWords = setOf(
+            "que", "el", "la", "los", "las", "un", "una", "tu", "tus", "filtro", "filtros",
+            "regla", "reglas", "todo", "nada", "hacer", "usar", "ver", "crear", "buscar",
+            "restriccion", "restricción", "restricciones", "politica", "política", "seguridad",
+            "esto", "eso", "para", "por", "favor", "quiero", "puedas", "puedo",
+        )
+
+        val removeMatch = Regex(
+            "(?i)(?:quita|elimina|saca|remueve|desbloquea|desbloquear|permite|permitir|desactiva|desactivar)\\s+(?:el\\s+|la\\s+|a\\s+|mi\\s+|mis\\s+)?(?:restricción(?:es)?|restriccion(?:es)?|filtro(?:s)?)?\\s*[`'\"]?([a-zA-Z_][a-zA-Z0-9_]*)[`'\"]?",
+        ).find(userText)
+        if (removeMatch != null) {
             val token = removeMatch.groupValues[1].trim()
-            if (token.lowercase() !in listOf("que", "el", "la", "los", "las", "un", "una", "tu", "tus", "filtro", "filtros", "regla", "reglas", "todo", "nada", "hacer", "usar", "ver", "crear", "buscar")) {
+            if (token.lowercase() !in stopWords) {
                 return ActionProposal(
                     targetLabel = "Permitir $token",
-                    explanation = "Eliminar '$token' de la lista PROHIBIDO en taller/probador.py",
-                    question = "Solicitas **quitar `$token`** de mis filtros de seguridad (`taller/probador.py`). Esto permitirá usarlo en nuevas habilidades. ¿Me autorizas a hacer este cambio?",
+                    explanation = "Eliminar '$token' de policy.json (blocked_modules). La voz del usuario manda sobre el archivo de política.",
+                    question = "Detecté la restricción **`$token`** en mi política (`policy.json`).\n\n" +
+                        "Si la quito, las nuevas habilidades podrán usar `$token` (más poder, más riesgo).\n\n" +
+                        "¿Me autorizas a eliminarla? No haré el cambio sin tu OK.",
                     payload = "REMOVE|$token",
                 )
             }
         }
 
-        val addMatch = Regex("(?i)(?:bloquea|bloquear|prohibe|prohíbe|agrega|agregar|añade|añadir)\\s+(?:el\\s+|la\\s+|a\\s+)?[`'\"]?([a-zA-Z_][a-zA-Z0-9_]*)[`'\"]?(?:\\s+(?:a|en)\\s+(?:los\\s+|tus\\s+)?filtros?)?").find(userText)
+        val addMatch = Regex(
+            "(?i)(?:bloquea|bloquear|prohibe|prohíbe|agrega|agregar|añade|añadir)\\s+(?:el\\s+|la\\s+|a\\s+)?[`'\"]?([a-zA-Z_][a-zA-Z0-9_]*)[`'\"]?",
+        ).find(userText)
         if (addMatch != null && (explicitSecurityContext || lower.startsWith("bloquea") || lower.startsWith("prohib"))) {
             val token = addMatch.groupValues[1].trim()
-            if (token.lowercase() !in listOf("que", "el", "la", "los", "las", "un", "una", "tu", "tus", "filtro", "filtros", "regla", "reglas", "esto", "eso", "una")) {
+            if (token.lowercase() !in stopWords) {
                 return ActionProposal(
                     targetLabel = "Bloquear $token",
-                    explanation = "Agregar '$token' a la lista PROHIBIDO en taller/probador.py",
-                    question = "Solicitas **agregar `$token`** a mis filtros de seguridad (`taller/probador.py`) para impedir que se use en nuevas habilidades. ¿Me autorizas a aplicarlo?",
+                    explanation = "Agregar '$token' a policy.json blocked_modules",
+                    question = "Voy a **bloquear `$token`** en `policy.json` para que las habilidades no puedan usarlo.\n\n¿Me autorizas?",
                     payload = "ADD|$token",
                 )
             }
@@ -1268,15 +1324,16 @@ class AgentBridge(
             lower.contains("regla")
         ) {
             val ruleText = userText.replace(Regex("(?i)^.*?(?:regla(?:\\s+de\\s+seguridad)?\\s*:?\\s*)"), "").trim()
-            if (ruleText.length >= 4) {
+            if (ruleText.isNotBlank() && ruleText.length > 3) {
                 return ActionProposal(
                     targetLabel = "Nueva regla",
-                    explanation = "Añadir regla a agente.md: $ruleText",
-                    question = "Voy a añadir esta regla a `agente.md`:\n**\"$ruleText\"**\n\n¿Apruebas guardarla?",
+                    explanation = "Añadir regla personal a agente.md",
+                    question = "Voy a añadir esta regla a `agente.md`:\n\n• $ruleText\n\n¿Me autorizas?",
                     payload = "RULE|$ruleText",
                 )
             }
         }
+
         return null
     }
 

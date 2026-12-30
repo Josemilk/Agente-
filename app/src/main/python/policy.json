@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "require_ejecutar_function": true,
+  "blocked_modules": [
+    "os",
+    "sys",
+    "subprocess",
+    "shutil",
+    "socket",
+    "eval",
+    "exec",
+    "open",
+    "__import__"
+  ],
+  "allowed_modules_hint": [
+    "requests",
+    "bs4",
+    "json",
+    "re",
+    "math",
+    "datetime"
+  ],
+  "ask_before_any_policy_change": true,
+  "audit_log": []
+}
