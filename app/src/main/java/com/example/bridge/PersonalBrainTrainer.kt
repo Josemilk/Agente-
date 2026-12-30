@@ -142,6 +142,35 @@ class PersonalBrainTrainer(context: Context) {
         target
     }
 
+
+    suspend fun downloadMergedModel(url: String, fileName: String): File = withContext(Dispatchers.IO) {
+        val dir = File(app.filesDir, "models").apply { mkdirs() }
+        val safeName = File(fileName).name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .let { if (it.endsWith(".gguf", true)) it else "$it.gguf" }
+        val target = File(dir, safeName)
+        val partial = File(dir, "$safeName.part")
+        val request = requestBuilder(url).get().build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("No se pudo descargar el GGUF entrenado: HTTP ${response.code}")
+            val body = response.body ?: error("El servidor devolvió un GGUF vacío.")
+            body.byteStream().use { input ->
+                partial.outputStream().use { output -> input.copyTo(output) }
+            }
+            val expected = body.contentLength()
+            if (expected > 0L) require(partial.length() == expected) { "El GGUF combinado llegó incompleto." }
+        }
+        val magic = java.io.RandomAccessFile(partial, "r").use { raf ->
+            ByteArray(4).also { raf.readFully(it) }.toString(Charsets.US_ASCII)
+        }
+        require(magic == "GGUF") { "El artefacto descargado no es un GGUF válido." }
+        if (target.exists()) target.delete()
+        if (!partial.renameTo(target)) {
+            partial.copyTo(target, overwrite = true)
+            partial.delete()
+        }
+        target
+    }
+
     private fun requestBuilder(url: String): Request.Builder {
         val builder = Request.Builder().url(url).header("User-Agent", "AgenteAndroid-PersonalBrain/1.0")
         val encrypted = prefs.getString("token_enc", null)
