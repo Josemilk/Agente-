@@ -779,7 +779,7 @@ class AgentBridge(
                         approvalStatus = ApprovalStatus.PENDING.name,
                         approvalCode = code,
                         approvalValidationNote = note,
-                        modelDownloadUrl = "REMOVE|$blockedToken",
+                        approvalModelUrl = "REMOVE|$blockedToken",
                     )
                 )
                 workspace.appendHistorialJson("model", question)
