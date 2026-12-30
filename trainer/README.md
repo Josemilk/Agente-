@@ -92,3 +92,9 @@ El modo API usa URL HTTPS, ID del modelo Hugging Face y token. El modo Kaggle po
 Los ejemplos salen del teléfono cuando se envían a un entorno remoto. Revisa datos personales/confidenciales antes de subirlos. Los adaptadores y GGUF pueden contener información derivada de esos ejemplos.
 
 Este cambio no ha sido ejecutado en una GPU Kaggle real. Hay que validar las versiones Unsloth/TRL/Transformers, la arquitectura del modelo, la memoria GPU y la exportación GGUF en la primera ejecución.
+
+## Almacenamiento local en Android
+
+Los modelos GGUF descargados/importados y los adaptadores LoRA se guardan en el directorio externo específico de la aplicación cuando Android lo ofrece: `Android/data/<paquete>/files/Documents/Agente/`. No requiere permiso general de almacenamiento. Si Android no proporciona ese volumen, la aplicación usa almacenamiento interno. Los modelos internos antiguos siguen apareciendo en la lista para permitir migrarlos/seguir usándolos. El directorio específico de la app puede quedar inaccesible desde algunos gestores de archivos y Android lo elimina al desinstalar la aplicación; exporta una copia antes de desinstalar.
+
+Esto permite ejecutar inferencia con GGUF sin conexión y conservar los artefactos sin depender de Hugging Face, Kaggle ni un servidor una vez descargados. El entrenamiento LoRA en el teléfono no está implementado: llama.cpp se usa aquí para inferencia, no para ajustar pesos. El entrenamiento de este backend sigue necesitando una GPU externa (Kaggle u otra) o una futura implementación de entrenamiento móvil compatible con el hardware.
