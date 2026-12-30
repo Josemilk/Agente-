@@ -95,6 +95,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val brain = AiBrain()
     private val localEngine = LocalModelEngine(workspace)
     private val downloader = ModelDownloader(application)
+    private val personalBrainDir = application.filesDir.resolve("personal_brain")
     private val appManager = DeviceAppManager(application)
     val ecosystem = DeviceEcosystemController(application)
     private val projectBuilder = AndroidProjectBuilder(application, workspace, brain)
@@ -142,6 +143,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        personalBrainDir.mkdirs()
         viewModelScope.launch {
             workspace.ensureSeeded()
             // Ensure two-way durability between Room memoria.db and datos/historial.json
