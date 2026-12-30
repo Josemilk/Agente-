@@ -65,6 +65,7 @@ class AgentBridge(
         )
         onLiveChange(PipelineStage.HABILIDADES, "El modelo profesor prepara ejemplos para tu cerebro…", LiveStatusLevel.THINKING)
         emitActivity(PipelineStage.HABILIDADES, "Generando dataset personal: " + topic, LiveStatusLevel.THINKING)
+        var generatedExamplesCount = 0
 
         try {
             val examples = if (localTeacher) {
@@ -82,6 +83,7 @@ class AgentBridge(
                 brain.generatePersonalTrainingExamples(topic, userText, recentHistory, 8)
             }
 
+            generatedExamplesCount = examples.size
             val createdAt = System.currentTimeMillis()
             dao.insertBrainTrainingExamples(examples.map { example ->
                 BrainTrainingExampleEntity(
@@ -146,7 +148,7 @@ class AgentBridge(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            dao.updateBrainTrainingJob(jobId, "FAILED", 0, null, null, null, e.localizedMessage ?: "Error desconocido", System.currentTimeMillis())
+            dao.updateBrainTrainingJob(jobId, "FAILED", generatedExamplesCount, null, null, null, e.localizedMessage ?: "Error desconocido", System.currentTimeMillis())
             val reply = "No pude completar el entrenamiento de **" + topic + "**: " + (e.localizedMessage ?: "error desconocido") +
                 ". Los ejemplos que ya se hubieran guardado permanecen en SQLite."
             dao.insertMessage(MessageEntity(sender = MessageSender.AGENT.name, text = reply, timestampMs = System.currentTimeMillis(), toolBadge = "Cerebro personal · error"))
