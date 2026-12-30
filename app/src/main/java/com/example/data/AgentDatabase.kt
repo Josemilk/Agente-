@@ -115,7 +115,8 @@ data class PersonalAdapterEntity(
     val status: String,
     val createdAtMs: Long,
 )
-\n@Entity(tableName = "memories")
+
+@Entity(tableName = "memories")
 data class MemoryNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val key: String,
@@ -184,11 +185,50 @@ interface AgentDao {
 
     @Query("SELECT COUNT(*) FROM personal_learning")
     fun observePersonalLearningCount(): Flow<Int>
+
+    @Query("SELECT * FROM personal_memories ORDER BY lastAccessedAtMs DESC LIMIT :limit")
+    suspend fun getRecentPersonalMemories(limit: Int = 200): List<PersonalMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPersonalMemory(entity: PersonalMemoryEntity): Long
+
+    @Query("SELECT * FROM personal_memories ORDER BY createdAtMs DESC LIMIT 200")
+    fun observePersonalMemories(): Flow<List<PersonalMemoryEntity>>
+
+    @Query("SELECT * FROM personal_skills WHERE enabled = 1 ORDER BY updatedAtMs DESC")
+    suspend fun getEnabledPersonalSkills(): List<PersonalSkillEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPersonalSkill(entity: PersonalSkillEntity): Long
+
+    @Query("SELECT * FROM brain_training_jobs ORDER BY createdAtMs DESC LIMIT 30")
+    fun observeBrainTrainingJobs(): Flow<List<BrainTrainingJobEntity>>
+
+    @Query("SELECT * FROM brain_training_jobs WHERE id = :id LIMIT 1")
+    suspend fun getBrainTrainingJob(id: String): BrainTrainingJobEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBrainTrainingJob(entity: BrainTrainingJobEntity)
+
+    @Query("UPDATE brain_training_jobs SET status = :status, examplesCount = :examplesCount, remoteJobId = :remoteJobId, adapterPath = :adapterPath, mergedModelPath = :mergedModelPath, error = :error, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun updateBrainTrainingJob(id: String, status: String, examplesCount: Int, remoteJobId: String?, adapterPath: String?, mergedModelPath: String?, error: String?, updatedAtMs: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBrainTrainingExamples(examples: List<BrainTrainingExampleEntity>)
+
+    @Query("SELECT * FROM brain_training_examples WHERE jobId = :jobId ORDER BY id ASC")
+    suspend fun getTrainingExamples(jobId: String): List<BrainTrainingExampleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPersonalAdapter(entity: PersonalAdapterEntity): Long
+
+    @Query("SELECT * FROM personal_adapters ORDER BY createdAtMs DESC")
+    fun observePersonalAdapters(): Flow<List<PersonalAdapterEntity>>
 }
 
 @Database(
-    entities = [MessageEntity::class, ActivityLogEntity::class, MemoryNoteEntity::class, PersonalLearningEntity::class],
-    version = 4,
+    entities = [MessageEntity::class, ActivityLogEntity::class, MemoryNoteEntity::class, PersonalLearningEntity::class, PersonalMemoryEntity::class, PersonalSkillEntity::class, BrainTrainingJobEntity::class, BrainTrainingExampleEntity::class, PersonalAdapterEntity::class],
+    version = 5,
     exportSchema = false,
 )
 abstract class AgentDatabase : RoomDatabase() {
