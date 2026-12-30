@@ -205,9 +205,7 @@ def run_training(payload: TrainRequest) -> None:
         else:
             historical = historical + fresh
 
-        train_rows = (historical + fresh if eval_rows and not history_file.exists()
-                      else historical)
-        train_rows = train_rows[-REPLAY_LIMIT:]
+        train_rows = historical[-REPLAY_LIMIT:]
         if len(train_rows) < 2 or not eval_rows:
             raise RuntimeError("No hay suficientes ejemplos para entrenamiento y validación.")
 
