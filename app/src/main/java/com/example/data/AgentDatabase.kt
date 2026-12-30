@@ -109,6 +109,9 @@ interface AgentDao {
     @Query("SELECT * FROM personal_learning ORDER BY createdAtMs DESC LIMIT 200")
     fun observePersonalLearning(): Flow<List<PersonalLearningEntity>>
 
+    @Query("SELECT * FROM personal_learning ORDER BY createdAtMs DESC LIMIT :limit")
+    suspend fun getRecentPersonalLearning(limit: Int = 20): List<PersonalLearningEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPersonalLearning(entity: PersonalLearningEntity): Long
 
