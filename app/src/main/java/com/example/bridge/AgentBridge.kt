@@ -277,14 +277,19 @@ class AgentBridge(
                 val previousUser = recentChatRows.drop(1).firstOrNull { it.sender == MessageSender.USER.name }?.text.orEmpty()
                 if (previousUser.isNotBlank()) {
                     val correctedAt = System.currentTimeMillis()
-                    dao.insertPersonalLearning(
-                        com.example.data.PersonalLearningEntity(
-                            category = "Corrección",
-                            input = previousUser.take(4000),
-                            expectedResponse = userText.take(4000),
-                            createdAtMs = correctedAt,
+                    val existingKnowledge = dao.findPersonalLearningByInput(previousUser.take(4000))
+                    if (existingKnowledge != null) {
+                        dao.correctPersonalLearning(existingKnowledge.id, "Corrección", userText.take(4000), correctedAt)
+                    } else {
+                        dao.insertPersonalLearning(
+                            com.example.data.PersonalLearningEntity(
+                                category = "Corrección",
+                                input = previousUser.take(4000),
+                                expectedResponse = userText.take(4000),
+                                createdAtMs = correctedAt,
+                            )
                         )
-                    )
+                    }
                     dao.insertPersonalMemory(
                         PersonalMemoryEntity(
                             category = "Corrección",
