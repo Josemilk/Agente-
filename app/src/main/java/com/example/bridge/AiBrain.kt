@@ -364,7 +364,7 @@ class AiBrain {
             appendLine("Petición exacta: $userRequest")
             if (conversationContext.isNotBlank()) appendLine("Contexto disponible:\n${conversationContext.take(2500)}")
             appendLine("Genera $count ejemplos diversos, precisos y útiles. No inventes datos que requieran actualidad o fuentes no disponibles.")
-            appendLine("Devuelve EXCLUSIVAMENTE un JSON válido con esta estructura: {\\"examples\\":[{\\"instruction\\":\\"...\\",\\"input\\":\\"...\\",\\"output\\":\\"...\\"}]}")
+            appendLine("Devuelve EXCLUSIVAMENTE JSON válido: {\\"examples\\":[{\\"instruction\\":\\"...\\",\\"input\\":\\"...\\",\\"output\\":\\"...\\"}]}")
             appendLine("Cada output debe ser una respuesta ideal que enseñe el tema. Incluye definiciones, casos prácticos, límites y correcciones comunes.")
         }
         val raw = runWithFallback(
@@ -377,11 +377,23 @@ class AiBrain {
             model.generateContentStream(prompt).collect { chunk -> sb.append(chunk.text.orEmpty()) }
             sb.toString()
         }
-        val jsonText = raw.substringAfter("{", "").let { if (it.isBlank()) raw else "{$it" }
-        val json = runCatching { JSONObject(jsonText) }.getOrElse {
-            val arrayText = raw.substringAfter("[", "").substringBeforeLast("]", "")
-            JSONObject().put("examples", org.json.JSONArray("[$arrayText]"))
-        }
+        return parsePersonalTrainingExamples(raw, topic, count)
+    }
+
+    fun parsePersonalTrainingExamples(
+        raw: String,
+        topic: String,
+        count: Int = 8,
+    ): List<PersonalTrainingDraft> {
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        require(start >= 0 && end > start) { "El modelo profesor no devolvió un JSON de ejemplos válido." }
+        val json = JSONObject(cleaned.substring(start, end + 1))
         val array = json.optJSONArray("examples") ?: org.json.JSONArray()
         return (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
@@ -393,7 +405,9 @@ class AiBrain {
                 input = input.ifBlank { topic },
                 output = output,
             )
-        }.take(count.coerceIn(1, 24))
+        }.take(count.coerceIn(1, 24)).also {
+            require(it.size >= 4) { "El modelo profesor generó menos de 4 ejemplos válidos. Vuelve a intentarlo." }
+        }
     }
 
     suspend fun generatePythonToolCode(
