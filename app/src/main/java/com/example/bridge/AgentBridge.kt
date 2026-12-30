@@ -103,7 +103,7 @@ class AgentBridge(
                     createdAtMs = createdAt, lastAccessedAtMs = createdAt,
                 )
             )
-            dao.updateBrainTrainingJob(jobId, "DATASET_READY", null, null, null, null, createdAt)
+            dao.updateBrainTrainingJob(jobId, "DATASET_READY", examples.size, null, null, null, null, createdAt)
 
             val trainer = personalBrainTrainer
             if (trainer == null || trainer.settings().endpoint.isBlank()) {
@@ -117,7 +117,7 @@ class AgentBridge(
                 return
             }
 
-            dao.updateBrainTrainingJob(jobId, "TRAINING", null, null, null, null, System.currentTimeMillis())
+            dao.updateBrainTrainingJob(jobId, "TRAINING", examples.size, null, null, null, null, System.currentTimeMillis())
             onLiveChange(PipelineStage.HABILIDADES, "Entrenando adaptador LoRA para " + topic + "…", LiveStatusLevel.THINKING)
             emitActivity(PipelineStage.HABILIDADES, "Servidor LoRA: entrenamiento iniciado para " + topic, LiveStatusLevel.THINKING)
             val result = trainer.train(jobId, topic, baseModelId, 8, examples)
@@ -133,7 +133,7 @@ class AgentBridge(
                     rank = result.rank, status = "COMPLETED", createdAtMs = completedAt,
                 )
             )
-            dao.updateBrainTrainingJob(jobId, "COMPLETED", result.remoteJobId, adapterFile.absolutePath, merged.absolutePath, null, completedAt)
+            dao.updateBrainTrainingJob(jobId, "COMPLETED", examples.size, result.remoteJobId, adapterFile.absolutePath, merged.absolutePath, null, completedAt)
             val reply = "Entrenamiento LoRA completado para **" + topic + "**.\n\n" +
                 "- Profesor: " + teacherName + "\n- Ejemplos: " + examples.size + "\n- Rango LoRA: " + result.rank +
                 "\n- Adaptador guardado en el almacenamiento privado.\n- Modelo GGUF combinado descargado: " + merged.fileName +
@@ -142,8 +142,10 @@ class AgentBridge(
             workspace.appendHistorialJson("model", reply)
             onLiveChange(PipelineStage.IDLE, "Entrenamiento LoRA completado", LiveStatusLevel.OK)
             emitActivity(PipelineStage.IDLE, "LoRA completado: " + topic, LiveStatusLevel.OK)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            dao.updateBrainTrainingJob(jobId, "FAILED", null, null, null, e.localizedMessage ?: "Error desconocido", System.currentTimeMillis())
+            dao.updateBrainTrainingJob(jobId, "FAILED", 0, null, null, null, e.localizedMessage ?: "Error desconocido", System.currentTimeMillis())
             val reply = "No pude completar el entrenamiento de **" + topic + "**: " + (e.localizedMessage ?: "error desconocido") +
                 ". Los ejemplos que ya se hubieran guardado permanecen en SQLite."
             dao.insertMessage(MessageEntity(sender = MessageSender.AGENT.name, text = reply, timestampMs = System.currentTimeMillis(), toolBadge = "Cerebro personal · error"))
@@ -246,7 +248,7 @@ class AgentBridge(
                 Quadruple(specDef.await(), memDef.await(), chatDef.await(), cfgDef.await())
             }
 
-            val savedMemoriesText = savedMemories.joinToString("\n") { "- ${it.value}" }
+            var savedMemoriesText = savedMemories.joinToString("\n") { "- ${it.value}" }
             val cleanTurns = buildCleanChatTurns(recentChatRows.drop(1))
             val recentHistory = cleanTurns.joinToString("\n") { (role, txt) -> "$role: ${txt.take(280)}" }
 
@@ -254,6 +256,9 @@ class AgentBridge(
             val personalExamplesForContext = dao.getRecentPersonalLearning(100)
             val personalSkills = dao.getEnabledPersonalSkills()
             val rankedPersonalContext = buildPersonalKnowledgeContext(userText, personalMemories, personalExamplesForContext, personalSkills)
+            if (rankedPersonalContext.isNotBlank()) {
+                savedMemoriesText += "\n" + rankedPersonalContext
+            }
             val enrichedHistory = buildString {
                 append(recentHistory)
                 if (rankedPersonalContext.isNotBlank()) {
