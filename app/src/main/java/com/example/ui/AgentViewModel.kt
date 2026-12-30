@@ -135,7 +135,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val _trainerSettings = MutableStateFlow(personalBrainTrainer.settings())
     val trainerSettings: StateFlow<PersonalTrainerSettings> = _trainerSettings.asStateFlow()
 
-    fun savePersonalTrainerSettings(endpoint: String, baseModelId: String, token: String) {
+    fun savePersonalTrainerSettings(endpoint: String, baseModelId: String, token: String): Unit {
         runCatching {
             personalBrainTrainer.saveSettings(endpoint, baseModelId, token)
             _trainerSettings.value = personalBrainTrainer.settings()
