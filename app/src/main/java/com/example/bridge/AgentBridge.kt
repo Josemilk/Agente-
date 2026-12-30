@@ -7,6 +7,11 @@ import com.example.data.ApprovalKind
 import com.example.data.ApprovalStatus
 import com.example.data.LiveStatusLevel
 import com.example.data.MemoryNoteEntity
+import com.example.data.BrainTrainingJobEntity
+import com.example.data.BrainTrainingExampleEntity
+import com.example.data.PersonalAdapterEntity
+import com.example.data.PersonalMemoryEntity
+import com.example.data.PersonalSkillEntity
 import com.example.data.MessageEntity
 import com.example.data.MessageSender
 import com.example.data.PipelineStage
@@ -83,6 +88,49 @@ class AgentBridge(
             val savedMemoriesText = savedMemories.joinToString("\n") { "- ${it.value}" }
             val cleanTurns = buildCleanChatTurns(recentChatRows.drop(1))
             val recentHistory = cleanTurns.joinToString("\n") { (role, txt) -> "$role: ${txt.take(280)}" }
+
+            val personalMemories = dao.getRecentPersonalMemories(160)
+            val personalExamplesForContext = dao.getRecentPersonalLearning(100)
+            val personalSkills = dao.getEnabledPersonalSkills()
+            val rankedPersonalContext = buildPersonalKnowledgeContext(userText, personalMemories, personalExamplesForContext, personalSkills)
+            val enrichedHistory = buildString {
+                append(recentHistory)
+                if (rankedPersonalContext.isNotBlank()) {
+                    append("\n\nMemoria y habilidades personales recuperadas:\n")
+                    append(rankedPersonalContext)
+                }
+            }
+
+            val trainingTopic = detectPersonalBrainTrainingTopic(userText)
+            if (trainingTopic != null) {
+                executePersonalBrainTraining(userText, trainingTopic, agentSpec, enrichedHistory, localCfg, onLiveChange)
+                return
+            }
+
+            if (isPersonalCorrection(lower)) {
+                val previousUser = recentChatRows.drop(1).firstOrNull { it.sender == MessageSender.USER.name }?.text.orEmpty()
+                if (previousUser.isNotBlank()) {
+                    val correctedAt = System.currentTimeMillis()
+                    dao.insertPersonalLearning(
+                        com.example.data.PersonalLearningEntity(
+                            category = "Corrección",
+                            input = previousUser.take(4000),
+                            expectedResponse = userText.take(4000),
+                            createdAtMs = correctedAt,
+                        )
+                    )
+                    dao.insertPersonalMemory(
+                        PersonalMemoryEntity(
+                            category = "Corrección",
+                            content = "Pregunta: " + previousUser.take(700) + ". Corrección del usuario: " + userText.take(1200),
+                            source = "user_correction",
+                            confidence = 0.95f,
+                            createdAtMs = correctedAt,
+                            lastAccessedAtMs = correctedAt,
+                        )
+                    )
+                }
+            }
 
             // Show current live security filters immediately when asked
             val asksToShowFilters =
@@ -326,7 +374,7 @@ class AgentBridge(
                         append(personalContext)
                     }
                 }
-                val res = localEngine.generateLocalReply(userText, agentSpec, combinedHistory)
+                val res = localEngine.generateLocalReply(userText, agentSpec, enrichedHistory)
                 res.onSuccess { out ->
                     val badge = String.format(java.util.Locale.US, "llama.cpp · %.1f tok/s", out.tokensPerSecond)
                     val replyText = out.text.ifBlank { "(El modelo local devolvió una respuesta vacía.)" }
@@ -352,7 +400,7 @@ class AgentBridge(
             // Instant local routing avoids a slow extra LLM round-trip for normal chat, math, URLs, and searches
             val localRoute = fastLocalRoute(userText, lower)
             val available = if (localRoute == null) workspace.listAvailableToolsAndSkills() else emptyList()
-            val plan = localRoute ?: brain.planOrder(userText, available, attachmentContent, agentSpec, recentHistory)
+            val plan = localRoute ?: brain.planOrder(userText, available, attachmentContent, agentSpec, enrichedHistory)
 
             when (plan.action) {
                 "CALCULATE" -> {
