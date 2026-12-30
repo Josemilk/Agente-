@@ -37,6 +37,7 @@ class AgentBridge(
     val ecosystem: DeviceEcosystemController? = null,
     val projectBuilder: AndroidProjectBuilder? = null,
     val cloudCompiler: ApkCloudCompiler? = null,
+    val personalBrainTrainer: PersonalBrainTrainer? = null,
 ) {
 
 
