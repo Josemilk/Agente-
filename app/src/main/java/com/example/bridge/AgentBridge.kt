@@ -123,8 +123,7 @@ class AgentBridge(
             val result = trainer.train(jobId, topic, baseModelId, 8, examples)
             val adapterFile = trainer.downloadAdapter(result.adapterUrl, jobId)
             val modelName = "personal-" + topic.lowercase().replace(Regex("[^a-z0-9]+"), "-").take(32) + ".gguf"
-            val merged = downloader?.download(result.mergedGgufUrl, modelName)?.getOrThrow()
-                ?: error("No hay descargador de modelos disponible.")
+            val merged = trainer.downloadMergedModel(result.mergedGgufUrl, modelName)
             val completedAt = System.currentTimeMillis()
             dao.insertPersonalAdapter(
                 PersonalAdapterEntity(
