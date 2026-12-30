@@ -51,7 +51,71 @@ data class PersonalLearningEntity(
     val createdAtMs: Long,
 )
 
-@Entity(tableName = "memories")
+
+@Entity(tableName = "personal_memories")
+data class PersonalMemoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val category: String,
+    val content: String,
+    val source: String,
+    val confidence: Float,
+    val createdAtMs: Long,
+    val lastAccessedAtMs: Long,
+)
+
+@Entity(tableName = "personal_skills")
+data class PersonalSkillEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val description: String,
+    val instructions: String,
+    val enabled: Boolean = true,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+)
+
+@Entity(tableName = "brain_training_jobs")
+data class BrainTrainingJobEntity(
+    @PrimaryKey val id: String,
+    val topic: String,
+    val userRequest: String,
+    val teacherModel: String,
+    val baseModelId: String,
+    val status: String,
+    val examplesCount: Int,
+    val remoteJobId: String?,
+    val adapterPath: String?,
+    val mergedModelPath: String?,
+    val error: String?,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+)
+
+@Entity(tableName = "brain_training_examples")
+data class BrainTrainingExampleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val jobId: String,
+    val instruction: String,
+    val input: String,
+    val output: String,
+    val source: String,
+    val approved: Boolean,
+    val createdAtMs: Long,
+)
+
+@Entity(tableName = "personal_adapters")
+data class PersonalAdapterEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val topic: String,
+    val baseModelId: String,
+    val adapterPath: String,
+    val mergedModelPath: String?,
+    val rank: Int,
+    val status: String,
+    val createdAtMs: Long,
+)
+\n@Entity(tableName = "memories")
 data class MemoryNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val key: String,
@@ -156,13 +220,25 @@ abstract class AgentDatabase : RoomDatabase() {
             }
         }
 
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS personal_memories (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, category TEXT NOT NULL, content TEXT NOT NULL, source TEXT NOT NULL, confidence REAL NOT NULL, createdAtMs INTEGER NOT NULL, lastAccessedAtMs INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS personal_skills (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, instructions TEXT NOT NULL, enabled INTEGER NOT NULL, createdAtMs INTEGER NOT NULL, updatedAtMs INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS brain_training_jobs (id TEXT NOT NULL PRIMARY KEY, topic TEXT NOT NULL, userRequest TEXT NOT NULL, teacherModel TEXT NOT NULL, baseModelId TEXT NOT NULL, status TEXT NOT NULL, examplesCount INTEGER NOT NULL, remoteJobId TEXT, adapterPath TEXT, mergedModelPath TEXT, error TEXT, createdAtMs INTEGER NOT NULL, updatedAtMs INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS brain_training_examples (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, jobId TEXT NOT NULL, instruction TEXT NOT NULL, input TEXT NOT NULL, output TEXT NOT NULL, source TEXT NOT NULL, approved INTEGER NOT NULL, createdAtMs INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_brain_training_examples_jobId ON brain_training_examples(jobId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS personal_adapters (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, topic TEXT NOT NULL, baseModelId TEXT NOT NULL, adapterPath TEXT NOT NULL, mergedModelPath TEXT, rank INTEGER NOT NULL, status TEXT NOT NULL, createdAtMs INTEGER NOT NULL)")
+            }
+        }
+
         fun getInstance(context: Context): AgentDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AgentDatabase::class.java,
                     "memoria.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
