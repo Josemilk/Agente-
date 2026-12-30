@@ -125,7 +125,7 @@ class LocalModelEngine(private val workspaceRepository: WorkspaceRepository) {
                 val cleanPrompt = buildString {
                     if (memoryHistory.isNotBlank()) {
                         appendLine("Contexto reciente:")
-                        appendLine(memoryHistory.take(400))
+                        appendLine(memoryHistory.take(2400))
                         appendLine()
                     }
                     append(prompt.trim())
