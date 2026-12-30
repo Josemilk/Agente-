@@ -276,6 +276,7 @@ def kaggle_batch(input_dir: Path, output_dir: Path, state_dir: Path | None) -> i
     if state_dir and state_dir.exists() and state_dir.resolve() != output_dir.resolve():
         shutil.copytree(state_dir, output_dir, dirs_exist_ok=True)
     global ROOT, STATE_FILE
+    JOBS.clear()
     ROOT = output_dir / "trainer-data"
     ROOT.mkdir(parents=True, exist_ok=True)
     STATE_FILE = ROOT / "jobs.json"
