@@ -136,11 +136,17 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     val trainerSettings: StateFlow<PersonalTrainerSettings> = _trainerSettings.asStateFlow()
 
     fun savePersonalTrainerSettings(endpoint: String, baseModelId: String, token: String): Unit {
-        runCatching {
-            personalBrainTrainer.saveSettings(endpoint, baseModelId, token)
+        val result = runCatching { personalBrainTrainer.saveSettings(endpoint, baseModelId, token) }
+        if (result.isSuccess) {
             _trainerSettings.value = personalBrainTrainer.settings()
             viewModelScope.launch {
                 bridge.emitActivity(PipelineStage.HABILIDADES, "Configuración del entrenador LoRA guardada", LiveStatusLevel.OK)
+            }
+        } else {
+            val message = result.exceptionOrNull()?.localizedMessage ?: "No se pudo guardar la configuración LoRA."
+            viewModelScope.launch {
+                bridge.emitActivity(PipelineStage.HABILIDADES, message, LiveStatusLevel.ERROR)
+                _uiState.update { it.copy(liveHeadline = message, liveLevel = LiveStatusLevel.ERROR) }
             }
         }
     }
