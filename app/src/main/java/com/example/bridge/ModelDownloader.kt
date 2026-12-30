@@ -189,6 +189,9 @@ class ModelDownloader(private val context: Context) {
             }
 
             require(partFile.exists() && partFile.length() >= 4L) { "Descarga incompleta: el archivo está vacío o truncado" }
+            if (total > 0L) require(partFile.length() == total) {
+                "Descarga incompleta: ${formatBytes(partFile.length())} de ${formatBytes(total)}"
+            }
             val magic = java.io.RandomAccessFile(partFile, "r").use { raf ->
                 ByteArray(4).also { raf.readFully(it) }.toString(Charsets.US_ASCII)
             }
