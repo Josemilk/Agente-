@@ -42,6 +42,15 @@ data class ActivityLogEntity(
     val timestampMs: Long,
 )
 
+@Entity(tableName = "personal_learning")
+data class PersonalLearningEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val category: String,
+    val input: String,
+    val expectedResponse: String,
+    val createdAtMs: Long,
+)
+
 @Entity(tableName = "memories")
 data class MemoryNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -96,11 +105,23 @@ interface AgentDao {
 
     @Query("DELETE FROM memories")
     suspend fun clearMemories()
+
+    @Query("SELECT * FROM personal_learning ORDER BY createdAtMs DESC LIMIT 200")
+    fun observePersonalLearning(): Flow<List<PersonalLearningEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPersonalLearning(entity: PersonalLearningEntity): Long
+
+    @Query("DELETE FROM personal_learning WHERE id = :id")
+    suspend fun deletePersonalLearning(id: Long)
+
+    @Query("SELECT COUNT(*) FROM personal_learning")
+    fun observePersonalLearningCount(): Flow<Int>
 }
 
 @Database(
-    entities = [MessageEntity::class, ActivityLogEntity::class, MemoryNoteEntity::class],
-    version = 3,
+    entities = [MessageEntity::class, ActivityLogEntity::class, MemoryNoteEntity::class, PersonalLearningEntity::class],
+    version = 4,
     exportSchema = false,
 )
 abstract class AgentDatabase : RoomDatabase() {
@@ -126,13 +147,19 @@ abstract class AgentDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS personal_learning (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, category TEXT NOT NULL, input TEXT NOT NULL, expectedResponse TEXT NOT NULL, createdAtMs INTEGER NOT NULL)")
+            }
+        }
+
         fun getInstance(context: Context): AgentDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AgentDatabase::class.java,
                     "memoria.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
