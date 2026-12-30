@@ -95,7 +95,9 @@ def get_artifact(job_id: str, artifact: str):
 
 def run_training(payload: TrainRequest) -> None:
     job_id = payload.job_id
-    output_dir = ROOT / payload.brain_id / job_id
+    model_scope = hashlib.sha256(payload.base_model_id.encode("utf-8")).hexdigest()[:16]
+    brain_model_dir = ROOT / payload.brain_id / model_scope
+    output_dir = brain_model_dir / job_id
     adapter_dir = output_dir / "adapter"
     gguf_dir = output_dir / "gguf"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -120,7 +122,7 @@ def run_training(payload: TrainRequest) -> None:
         )
 
         # Continue the user's previous adapter when it exists; otherwise start a clean adapter.
-        latest_adapter = ROOT / payload.brain_id / "latest-adapter"
+        latest_adapter = brain_model_dir / "latest-adapter"
         if (latest_adapter / "adapter_config.json").is_file():
             model = PeftModel.from_pretrained(model, str(latest_adapter), is_trainable=True)
             FastLanguageModel.for_training(model)
@@ -172,11 +174,11 @@ def run_training(payload: TrainRequest) -> None:
         # Keep the PEFT adapter so the next training request can continue from it.
         model.save_pretrained(str(adapter_dir))
         tokenizer.save_pretrained(str(adapter_dir))
-        latest_tmp = ROOT / payload.brain_id / "latest-adapter.tmp"
+        latest_tmp = brain_model_dir / "latest-adapter.tmp"
         if latest_tmp.exists():
             shutil.rmtree(latest_tmp)
         shutil.copytree(adapter_dir, latest_tmp)
-        latest = ROOT / payload.brain_id / "latest-adapter"
+        latest = brain_model_dir / "latest-adapter"
         if latest.exists():
             shutil.rmtree(latest)
         latest_tmp.rename(latest)
