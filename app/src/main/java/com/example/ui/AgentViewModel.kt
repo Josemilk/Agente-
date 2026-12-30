@@ -850,7 +850,15 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
-            _uiState.update { it.copy(isBusy = false, streamingReply = "") }
+            val refreshedConfig = localEngine.loadConfig()
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    streamingReply = "",
+                    installedModels = downloader.listInstalled(),
+                    localConfig = refreshedConfig,
+                )
+            }
             refreshFolders()
         }
     }
