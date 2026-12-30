@@ -128,6 +128,7 @@ class PersonalBrainTrainer(context: Context) {
     }
 
     suspend fun downloadAdapter(url: String, jobId: String): File = withContext(Dispatchers.IO) {
+        validateArtifactUrl(url)
         val dir = File(app.filesDir, "personal_brain/adapters").apply { mkdirs() }
         val target = File(dir, "$jobId-adapter.zip")
         val request = requestBuilder(url).get().build()
@@ -144,6 +145,7 @@ class PersonalBrainTrainer(context: Context) {
 
 
     suspend fun downloadMergedModel(url: String, fileName: String): File = withContext(Dispatchers.IO) {
+        validateArtifactUrl(url)
         val dir = File(app.filesDir, "models").apply { mkdirs() }
         val safeName = File(fileName).name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .let { if (it.endsWith(".gguf", true)) it else "$it.gguf" }
@@ -169,6 +171,16 @@ class PersonalBrainTrainer(context: Context) {
             partial.delete()
         }
         target
+    }
+
+
+    private fun validateArtifactUrl(url: String) {
+        val configuredHost = java.net.URI(prefs.getString("endpoint", "").orEmpty()).host
+        val artifact = java.net.URI(url)
+        require(artifact.scheme == "https" && !configuredHost.isNullOrBlank() &&
+            configuredHost.equals(artifact.host, ignoreCase = true)) {
+            "El servidor devolvió un artefacto fuera del dominio HTTPS configurado."
+        }
     }
 
     private fun requestBuilder(url: String): Request.Builder {
