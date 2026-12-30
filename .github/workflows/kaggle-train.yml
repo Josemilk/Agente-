@@ -1,0 +1,177 @@
+name: Kaggle progressive LoRA training
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Unique training job identifier
+        required: true
+        type: string
+      encrypted_job:
+        description: Base64 AES-256-GCM encrypted JSON payload (nonce + ciphertext/tag)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kaggle-brain-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      AGENTE_SYNC_KEY: ${{ secrets.AGENTE_SYNC_KEY }}
+      KAGGLE_STATE_DATASET: ${{ secrets.KAGGLE_STATE_DATASET }}
+      KAGGLE_KERNEL_REF: ${{ secrets.KAGGLE_KERNEL_REF }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate required secrets
+        shell: bash
+        run: |
+          for name in KAGGLE_USERNAME KAGGLE_KEY AGENTE_SYNC_KEY KAGGLE_STATE_DATASET KAGGLE_KERNEL_REF; do
+            if [ -z "${!name}" ]; then echo "::error::Falta el secreto $name"; exit 1; fi
+          done
+
+      - name: Install Kaggle CLI and crypto dependency
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "kaggle>=1.7.4" cryptography
+
+      - name: Decrypt training request without exposing plaintext in logs
+        env:
+          ENCRYPTED_JOB: ${{ inputs.encrypted_job }}
+          EXPECTED_JOB_ID: ${{ inputs.job_id }}
+        run: |
+          mkdir -p /tmp/agente-job
+          python - <<'PY'
+          import base64, hashlib, json, os
+          from pathlib import Path
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+          packed = base64.b64decode(os.environ["ENCRYPTED_JOB"], validate=True)
+          if len(packed) < 29:
+              raise SystemExit("Payload cifrado demasiado corto")
+          key = hashlib.sha256(os.environ["AGENTE_SYNC_KEY"].encode()).digest()
+          plaintext = AESGCM(key).decrypt(packed[:12], packed[12:], None)
+          job = json.loads(plaintext)
+          if str(job.get("job_id", "")) != os.environ["EXPECTED_JOB_ID"]:
+              raise SystemExit("job_id no coincide")
+          if len(job.get("examples", [])) < 4:
+              raise SystemExit("Se requieren al menos cuatro ejemplos")
+          Path("/tmp/agente-job/job.json").write_text(
+              json.dumps(job, ensure_ascii=False), encoding="utf-8")
+          PY
+
+      - name: Download previous private brain state
+        shell: bash
+        run: |
+          mkdir -p /tmp/agente-state
+          if kaggle datasets status "$KAGGLE_STATE_DATASET" >/dev/null 2>&1; then
+            kaggle datasets download "$KAGGLE_STATE_DATASET" -p /tmp/agente-state --unzip -o -q
+          else
+            echo "No existe el Dataset persistente; se inicializa uno nuevo."
+          fi
+          mkdir -p /tmp/agente-state/jobs
+          cp /tmp/agente-job/job.json "/tmp/agente-state/jobs/${{ inputs.job_id }}.json"
+          if [ ! -f /tmp/agente-state/dataset-metadata.json ]; then
+            python - <<'PY'
+          import json, os
+          owner, slug = os.environ["KAGGLE_STATE_DATASET"].split("/", 1)
+          data = {
+              "title": "Agente Personal Brain State",
+              "id": f"{owner}/{slug}",
+              "licenses": [{"name": "CC0-1.0"}],
+              "isPrivate": True
+          }
+          with open("/tmp/agente-state/dataset-metadata.json", "w") as f:
+              json.dump(data, f)
+          PY
+          fi
+
+      - name: Publish private inbox and previous model state
+        shell: bash
+        run: |
+          if kaggle datasets status "$KAGGLE_STATE_DATASET" >/dev/null 2>&1; then
+            kaggle datasets version -p /tmp/agente-state -m "Agente training job ${{ inputs.job_id }}" -q
+          else
+            kaggle datasets create -p /tmp/agente-state -q
+          fi
+
+      - name: Prepare and launch GPU notebook
+        shell: bash
+        run: |
+          cp trainer/server.py trainer/kaggle_kernel/server.py
+          cp trainer/requirements.txt trainer/kaggle_kernel/requirements.txt
+          python - <<'PY'
+          import json, os
+          metadata = {
+              "id": os.environ["KAGGLE_KERNEL_REF"],
+              "title": "Agente Personal Brain Trainer",
+              "code_file": "main.py",
+              "language": "python",
+              "kernel_type": "script",
+              "is_private": True,
+              "enable_gpu": True,
+              "enable_internet": True,
+              "dataset_sources": [os.environ["KAGGLE_STATE_DATASET"]],
+              "kernel_sources": [],
+              "competition_sources": []
+          }
+          with open("trainer/kaggle_kernel/kernel-metadata.json", "w") as f:
+              json.dump(metadata, f, indent=2)
+          PY
+          kaggle kernels push -p trainer/kaggle_kernel --accelerator NvidiaTeslaT4 --timeout 18000
+
+      - name: Wait for Kaggle GPU run
+        shell: bash
+        run: |
+          deadline=$((SECONDS + 18000))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(kaggle kernels status "$KAGGLE_KERNEL_REF" 2>&1 || true)"
+            echo "$status" | tail -n 3
+            if echo "$status" | grep -Eqi 'COMPLETE|COMPLETE_WITH_WARNINGS'; then exit 0; fi
+            if echo "$status" | grep -Eqi 'ERROR|FAILED|CANCELLED'; then
+              echo "::error::El notebook de Kaggle terminó con error."
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::Tiempo de espera agotado esperando Kaggle."
+          exit 1
+
+      - name: Download trained artifacts
+        run: |
+          mkdir -p /tmp/agente-output
+          kaggle kernels output "$KAGGLE_KERNEL_REF" -p /tmp/agente-output -o -q
+          test -d /tmp/agente-output/agente-brain-state
+          find /tmp/agente-output -maxdepth 4 -type f -printf '%p %s bytes\n' | head -n 100
+
+      - name: Persist accepted brain state as next private Dataset version
+        shell: bash
+        run: |
+          mkdir -p /tmp/agente-next-state
+          cp /tmp/agente-state/dataset-metadata.json /tmp/agente-next-state/dataset-metadata.json
+          if [ -d /tmp/agente-output/agente-brain-state/trainer-data ]; then
+            cp -a /tmp/agente-output/agente-brain-state/trainer-data /tmp/agente-next-state/
+          fi
+          if [ -d /tmp/agente-output/agente-brain-state/results ]; then
+            cp -a /tmp/agente-output/agente-brain-state/results /tmp/agente-next-state/
+          fi
+          kaggle datasets version -p /tmp/agente-next-state -m "Persist state after ${{ inputs.job_id }}" -q
+
+      - name: Upload training result for Android retrieval
+        uses: actions/upload-artifact@v4
+        with:
+          name: agente-kaggle-${{ inputs.job_id }}
+          path: /tmp/agente-output/agente-brain-state/
+          if-no-files-found: error
+          retention-days: 30
