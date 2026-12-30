@@ -17,6 +17,8 @@ import com.example.bridge.InstalledModelFile
 import com.example.bridge.LocalModelEngine
 import com.example.bridge.ModelDownloadState
 import com.example.bridge.ModelDownloader
+import com.example.bridge.PersonalBrainTrainer
+import com.example.bridge.PersonalTrainerSettings
 import com.example.bridge.SystemPermissionSnapshot
 import com.example.bridge.formatBytes
 import com.example.data.AgentDatabase
@@ -29,6 +31,9 @@ import com.example.data.LiveStatusLevel
 import com.example.data.LocalModelConfig
 import com.example.data.MessageEntity
 import com.example.data.PersonalLearningEntity
+import com.example.data.PersonalMemoryEntity
+import com.example.data.BrainTrainingJobEntity
+import com.example.data.PersonalAdapterEntity
 import com.example.data.MessageSender
 import com.example.data.NavTab
 import com.example.data.PipelineStage
@@ -95,13 +100,14 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val brain = AiBrain()
     private val localEngine = LocalModelEngine(workspace)
     private val downloader = ModelDownloader(application)
+    private val personalBrainTrainer = PersonalBrainTrainer(application)
     private val personalBrainDir = application.filesDir.resolve("personal_brain")
     private val appManager = DeviceAppManager(application)
     val ecosystem = DeviceEcosystemController(application)
     private val projectBuilder = AndroidProjectBuilder(application, workspace, brain)
     private val cloudCompiler = ApkCloudCompiler(application)
     private val bridge = AgentBridge(
-        dao, workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler
+        dao, workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer
     )
 
     val downloadState: StateFlow<ModelDownloadState> = downloader.state
@@ -119,6 +125,25 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
 
     val personalLearning: StateFlow<List<PersonalLearningEntity>> = dao.observePersonalLearning()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val personalTrainingJobs: StateFlow<List<BrainTrainingJobEntity>> = dao.observeBrainTrainingJobs()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val personalAdapters: StateFlow<List<PersonalAdapterEntity>> = dao.observePersonalAdapters()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _trainerSettings = MutableStateFlow(personalBrainTrainer.settings())
+    val trainerSettings: StateFlow<PersonalTrainerSettings> = _trainerSettings.asStateFlow()
+
+    fun savePersonalTrainerSettings(endpoint: String, baseModelId: String, token: String) {
+        runCatching {
+            personalBrainTrainer.saveSettings(endpoint, baseModelId, token)
+            _trainerSettings.value = personalBrainTrainer.settings()
+            viewModelScope.launch {
+                bridge.emitActivity(PipelineStage.HABILIDADES, "Configuración del entrenador LoRA guardada", LiveStatusLevel.OK)
+            }
+        }
+    }
 
     fun savePersonalLearning(category: String, userInput: String, expectedResponse: String) {
         val cleanCategory = category.trim().ifBlank { "General" }.take(80)
@@ -809,6 +834,22 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 },
             )
+            val latest = dao.getRecentMessages(2)
+            val latestUser = latest.firstOrNull { it.sender == MessageSender.USER.name }
+            val latestAgent = latest.firstOrNull { it.sender == MessageSender.AGENT.name }
+            if (latestUser != null && latestAgent != null && latestAgent.timestampMs >= latestUser.timestampMs) {
+                val memoryAt = System.currentTimeMillis()
+                dao.insertPersonalMemory(
+                    PersonalMemoryEntity(
+                        category = "Conversación",
+                        content = "Usuario: ${latestUser.text.take(1200)}\\nAgente: ${latestAgent.text.take(1600)}",
+                        source = "conversation",
+                        confidence = 0.65f,
+                        createdAtMs = memoryAt,
+                        lastAccessedAtMs = memoryAt,
+                    )
+                )
+            }
             _uiState.update { it.copy(isBusy = false, streamingReply = "") }
             refreshFolders()
         }
