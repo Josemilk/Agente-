@@ -1,56 +1,94 @@
-# Entrenador LoRA para Agente-
+# Entrenador LoRA progresivo para Agente-
 
-Este servicio realiza el entrenamiento real. Android usa el modelo profesor seleccionado para generar ejemplos, los guarda en Room/SQLite y los envía a este servicio con GPU. El servicio entrena o continúa un adaptador LoRA por instalación (brain_id) y devuelve:
+Este backend tiene dos modos: API continua para un servidor GPU siempre disponible y Kaggle por lotes para entrenar durante una sesión GPU temporal. Kaggle gratuito no proporciona una API FastAPI permanente; Android no puede consultar el notebook cuando está apagado.
 
-- `adapter.zip`: adaptador PEFT que queda guardado para continuar entrenamientos posteriores.
-- `merged.gguf`: modelo combinado listo para descargar y cargar en el motor llama.cpp actual de Android.
+## Protecciones de aprendizaje
 
-## Requisitos
+- Adaptadores separados por cerebro, modelo base y tema.
+- Continuación desde el último adaptador aceptado.
+- Replay de ejemplos históricos para reducir el olvido.
+- Validación determinista y comparación de eval_loss antes/después.
+- Promoción solo si el loss no empeora más que LORA_EVAL_TOLERANCE (3% por defecto).
+- Exportación GGUF antes de promover el adaptador.
+- Persistencia de trabajos, métricas, historial y artefactos.
 
-- Linux con GPU NVIDIA compatible con PyTorch y Unsloth.
-- Python 3.10 o 3.11 recomendado.
-- Espacio suficiente para el modelo base, checkpoints y GGUF combinado.
-- El modelo Hugging Face debe ser compatible con Unsloth y corresponder a la arquitectura del GGUF que utiliza Android.
-- Para modelos privados, configura `HF_TOKEN`.
+La validación por loss es una salvaguarda inicial, no una garantía de calidad. La validación actual usa ejemplos históricos; para producción se recomienda un conjunto de pruebas independiente, curado y congelado por habilidad.
 
-## Instalación
+## Kaggle: entrenamiento gratuito por lotes
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-export TRAINER_API_TOKEN='un-token-largo-y-aleatorio'
-export PUBLIC_BASE_URL='https://tu-dominio'
-export BRAIN_TRAINER_DATA='/srv/agente-brain'
-uvicorn server:app --host 0.0.0.0 --port 8080
-```
+Kaggle usa runtimes temporales. El estado solo sobrevive entre sesiones si se publica como una nueva versión de un Kaggle Dataset.
 
-Coloca el servicio detrás de HTTPS (por ejemplo, Caddy o Nginx). No expongas el puerto sin TLS. La aplicación cifra el token de API con Android Keystore.
+### 1. Preparar datasets
 
-## Configuración Android
+Crea un Dataset llamado agente-brain-inbox con la estructura:
 
-En **Motor de IA → Cerebro personal**:
+    jobs/
+      job-0001.json
 
-1. URL del servidor: `https://tu-dominio` (sin añadir `/v1`; la app añade las rutas).
-2. Modelo base Hugging Face: el ID exacto del repositorio del modelo que corresponde al GGUF cargado.
-3. Token API: el valor de `TRAINER_API_TOKEN`.
+Cada archivo JSON debe seguir este contrato:
 
-En el chat, envía una orden como:
+    {
+      "job_id": "job-0001",
+      "brain_id": "install-id",
+      "topic": "python",
+      "base_model_id": "ORG/MODEL-HF-COMPATIBLE",
+      "rank": 8,
+      "examples": [
+        {"instruction":"Explica una función","input":"Sumar dos números","output":"def sumar(a, b): return a + b"},
+        {"instruction":"Explica una lista","input":"Crear lista","output":"numeros = [1, 2, 3]"},
+        {"instruction":"Explica un bucle","input":"Recorrer lista","output":"for x in elementos: print(x)"},
+        {"instruction":"Explica una condición","input":"Comprobar x","output":"if x > 0: print('positivo')"}
+      ]
+    }
 
-> Entrena mi IA personal en reparación de motores eléctricos, empezando por diagnóstico de fallas y procedimientos de seguridad.
+Crea también un Dataset llamado agente-brain-state. Inicialmente puede estar vacío. Después de cada sesión publica el contenido de /kaggle/working/agente-brain-state como nueva versión. En la próxima sesión añade la última versión como input. Los inputs de Kaggle son de solo lectura; el script copia el estado a working antes de modificarlo.
 
-El modelo profesor activo genera el dataset. Si hay un servidor configurado, la app envía los ejemplos, espera el entrenamiento LoRA, descarga el adaptador y el GGUF combinado. Si no hay servidor, conserva el dataset y la habilidad en SQLite como aprendizaje pendiente de entrenamiento.
+### 2. Ejecutar el notebook
 
-## API
+1. Crea un Notebook, activa GPU y añade agente-brain-inbox y agente-brain-state como inputs.
+2. Instala dependencias desde el repositorio:
 
-- `GET /health`
-- `POST /v1/train` (Bearer token)
-- `GET /v1/jobs/{job_id}` (Bearer token)
-- `GET /v1/files/{job_id}/adapter.zip` (Bearer token)
-- `GET /v1/files/{job_id}/merged.gguf` (Bearer token)
+    !pip install -r /kaggle/input/<dataset-del-codigo>/trainer/requirements.txt
 
-El entrenamiento es asíncrono. El ejemplo mantiene el estado de trabajos en memoria; en producción, añade una cola persistente (Redis/Celery) y almacenamiento de artefactos duradero para sobrevivir a reinicios.
+3. Ejecuta:
 
-## Datos y privacidad
+    !python /kaggle/input/<dataset-del-codigo>/trainer/server.py --kaggle-batch --input-dir /kaggle/input/agente-brain-inbox --state-dir /kaggle/input/agente-brain-state --output-dir /kaggle/working/agente-brain-state
 
-Los ejemplos se transmiten al servidor que configures. No envíes datos privados de conversaciones sin revisar su contenido. El token se cifra en el dispositivo, pero los datos de entrenamiento viajan al servidor configurado. Room conserva trabajos, ejemplos, recuerdos y metadatos de adaptadores en el teléfono.
+Si aún no existe el Dataset de estado, omite --state-dir o usa una ruta inexistente. También puedes clonar el repositorio en el notebook y ejecutar trainer/server.py desde el checkout.
+
+4. Revisa /kaggle/working/agente-brain-state/results/. Los trabajos aceptados incluyen adapter.zip y merged.gguf bajo trainer-data/<brain>/<base>/<topic>/runs/<job>/.
+5. Publica la carpeta de salida como nueva versión del Dataset agente-brain-state.
+6. Descarga el GGUF aceptado e impórtalo en Agente-. Conserva el Dataset para que el siguiente lote pueda continuar desde el adaptador anterior.
+
+No mantengas el notebook despierto artificialmente ni lo uses como servidor web persistente. La GPU gratuita está sujeta a disponibilidad, cuotas y duración del runtime.
+
+## API continua
+
+Para un servidor Linux con GPU NVIDIA compatible:
+
+    python -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+    export TRAINER_API_TOKEN='un-token-largo-y-aleatorio'
+    export PUBLIC_BASE_URL='https://tu-dominio'
+    export BRAIN_TRAINER_DATA='/srv/agente-brain'
+    uvicorn server:app --host 0.0.0.0 --port 8080
+
+Publica únicamente detrás de HTTPS. No incluyas el token en el repositorio.
+
+Endpoints:
+- GET /health
+- POST /v1/train (Bearer token)
+- GET /v1/jobs/{job_id} (Bearer token)
+- GET /v1/files/{job_id}/adapter.zip (Bearer token)
+- GET /v1/files/{job_id}/merged.gguf (Bearer token)
+
+El estado de los trabajos se persiste en disco local. Para varios procesos se necesitará una base de datos/cola compartida y almacenamiento de objetos.
+
+## Integración Android y límites
+
+El modo API usa URL HTTPS, ID del modelo Hugging Face y token. El modo Kaggle por lotes no se conecta directamente con la URL configurada en Android: requiere exportar los jobs, ejecutar el notebook, versionar el Dataset de estado e importar los artefactos. Para automatizarlo desde Android haría falta un servicio externo siempre disponible o sincronización adicional.
+
+Los ejemplos salen del teléfono cuando se envían a un entorno remoto. Revisa datos personales/confidenciales antes de subirlos. Los adaptadores y GGUF pueden contener información derivada de esos ejemplos.
+
+Este cambio no ha sido ejecutado en una GPU Kaggle real. Hay que validar las versiones Unsloth/TRL/Transformers, la arquitectura del modelo, la memoria GPU y la exportación GGUF en la primera ejecución.
