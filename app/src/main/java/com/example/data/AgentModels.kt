@@ -115,7 +115,7 @@ data class ChatMessage(
 )
 
 data class LocalModelConfig(
-    val engine: String = "api_gemini",
+    val engine: String = "mi_ia",
     val localRuntime: String = "llama.cpp",
     val targetModel: String = "Qwen3.6-GGUF",
     val quantization: String = "Q4_K_M",

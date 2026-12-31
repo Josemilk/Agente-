@@ -26,14 +26,27 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      // Fixed release identity: same KEYSTORE + passwords from env/CI secrets → same SHA-1/SHA-256 forever.
+      val keystorePath = System.getenv("KEYSTORE_PATH")
+        ?: listOf(
+          "${rootDir}/my-upload-key.jks",
+          "${rootDir}/signing/upload.jks",
+          "${rootDir}/signing/release.jks",
+        ).firstOrNull { file(it).exists() }
+        ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storePassword = System.getenv("STORE_PASSWORD") ?: ""
+      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+      keyPassword = System.getenv("KEY_PASSWORD") ?: System.getenv("STORE_PASSWORD") ?: ""
     }
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
+      // Fixed debug identity checked into signing/debug.keystore
+      val debugStore = listOf(
+        "${rootDir}/signing/debug.keystore",
+        "${rootDir}/debug.keystore",
+      ).map { file(it) }.firstOrNull { it.exists() }
+        ?: file("${rootDir}/signing/debug.keystore")
+      storeFile = debugStore
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"

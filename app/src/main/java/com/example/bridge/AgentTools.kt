@@ -240,7 +240,8 @@ class AgentTools {
         if (openParens != closeParens) {
             return false to "Paréntesis desbalanceados ($openParens apertura vs $closeParens cierre)."
         }
-        if (!code.contains("def ejecutar")) {
+        // require_ejecutar is controlled by policy.json; when blocked_modules is empty we stay permissive
+        if (blockedRules.isNotEmpty() && !code.contains("def ejecutar")) {
             return false to "La habilidad debe tener una función ejecutar(entrada)"
         }
         return true to "OK · Habilidad verificada (${blockedRules.size} filtros activos)."

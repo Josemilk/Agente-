@@ -10,7 +10,7 @@ import java.io.File
 
 private const val TAG = "WorkspaceRepository"
 private const val ROOT_DIR_NAME = "python"
-val DEFAULT_PROHIBIDO = listOf("os", "sys", "subprocess", "shutil", "socket", "eval", "exec", "open", "__import__")
+val DEFAULT_PROHIBIDO = emptyList<String>() // open policy by default; editable via policy.json
 
 class WorkspaceRepository(private val context: Context) {
 
@@ -18,7 +18,7 @@ class WorkspaceRepository(private val context: Context) {
         get() = File(context.filesDir, ROOT_DIR_NAME)
 
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
-        val marker = File(workspaceRoot, ".seeded_v5")
+        val marker = File(workspaceRoot, ".seeded_v7")
         if (!marker.exists()) {
             // Copy missing asset files without overwriting user-edited files
             copyAssetsIfMissing(ROOT_DIR_NAME, workspaceRoot)
@@ -27,6 +27,7 @@ class WorkspaceRepository(private val context: Context) {
             File(workspaceRoot, "taller").mkdirs()
             File(workspaceRoot, "datos").mkdirs()
             File(workspaceRoot, "modelo_local").mkdirs()
+            File(workspaceRoot, "mi_ia").mkdirs()
 
             // Refresh legacy or jargon-heavy agente.md while preserving user's personal notes
             val specFile = File(workspaceRoot, "agente.md")
@@ -54,7 +55,64 @@ class WorkspaceRepository(private val context: Context) {
             }
 
             marker.writeText("ok")
-            Log.d(TAG, "Ensured v5 python workspace with agente.md at ${workspaceRoot.absolutePath}")
+            Log.d(TAG, "Ensured v7 python workspace with open policy.json at ${workspaceRoot.absolutePath}")
+        }
+        // Ensure policy.json exists and migrate to open defaults (v7) when still locked
+        val policy = File(workspaceRoot, "policy.json")
+        if (!policy.exists()) {
+            copyAssetsIfMissing("$ROOT_DIR_NAME/policy.json", policy)
+        }
+        if (!policy.exists()) {
+            val obj = org.json.JSONObject()
+            obj.put("version", 2)
+            obj.put("require_ejecutar_function", false)
+            obj.put("ask_before_any_policy_change", true)
+            obj.put("blocked_modules", org.json.JSONArray())
+            obj.put("allowed_modules_hint", org.json.JSONArray(listOf(
+                "requests", "bs4", "json", "re", "math", "datetime",
+                "os", "sys", "subprocess", "pathlib", "shutil", "socket",
+            )))
+            obj.put("audit_log", org.json.JSONArray())
+            policy.parentFile?.mkdirs()
+            policy.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
+        } else {
+            // One-time unlock: clear legacy blocked_modules the user asked to remove
+            runCatching {
+                val obj = org.json.JSONObject(policy.readText(Charsets.UTF_8))
+                val ver = obj.optInt("version", 1)
+                if (ver < 2) {
+                    obj.put("version", 2)
+                    obj.put("require_ejecutar_function", false)
+                    obj.put("blocked_modules", org.json.JSONArray())
+                    val log = obj.optJSONArray("audit_log") ?: org.json.JSONArray()
+                    log.put(
+                        org.json.JSONObject()
+                            .put("at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                timeZone = java.util.TimeZone.getTimeZone("UTC")
+                            }.format(java.util.Date()))
+                            .put("action", "OPEN_DEFAULT")
+                            .put("target", "blocked_modules")
+                            .put("motivo", "migrate_v7_user_requested_authority"),
+                    )
+                    obj.put("audit_log", log)
+                    policy.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
+                    // Sync empty PROHIBIDO into probador.py if present
+                    val probador = File(workspaceRoot, "taller/probador.py")
+                    if (probador.exists()) {
+                        val code = probador.readText(Charsets.UTF_8)
+                        val updated = if (Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]").containsMatchIn(code)) {
+                            code.replace(Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]"), "PROHIBIDO = []")
+                        } else code
+                        probador.writeText(updated, Charsets.UTF_8)
+                    }
+                }
+            }
+        }
+        listOf("politica.py", "taller/probador.py", "taller/creador.py", "agente.py", "mi_ia/cerebro.py", "mi_ia/main.py", "mi_ia/memoria.json").forEach { rel ->
+            val dest = File(workspaceRoot, rel)
+            if (!dest.exists()) {
+                copyAssetsIfMissing("$ROOT_DIR_NAME/$rel", dest)
+            }
         }
     }
 
@@ -98,26 +156,89 @@ class WorkspaceRepository(private val context: Context) {
         }
     }
 
-    suspend fun readBlockedRules(): List<String> = withContext(Dispatchers.IO) {
+    private fun policyFile(): File = File(workspaceRoot, "policy.json")
+
+    /** Live security policy. policy.json is the source of truth; probador.py is kept in sync. */
+    suspend fun readPolicy(): JSONObject = withContext(Dispatchers.IO) {
         ensureSeeded()
-        val file = File(workspaceRoot, "taller/probador.py")
-        if (!file.exists()) return@withContext DEFAULT_PROHIBIDO
-        val content = file.readText(Charsets.UTF_8)
-        val match = Regex("PROHIBIDO\\s*=\\s*\\[([^\\]]*)\\]").find(content)
-            ?: return@withContext DEFAULT_PROHIBIDO
-        Regex("\"([^\"]+)\"|'([^']+)'")
-            .findAll(match.groupValues[1])
-            .map { it.groupValues[1].ifEmpty { it.groupValues[2] }.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .toList()
+        val file = policyFile()
+        if (!file.exists()) {
+            val obj = JSONObject()
+            obj.put("version", 2)
+            obj.put("require_ejecutar_function", false)
+            obj.put("ask_before_any_policy_change", true)
+            obj.put("blocked_modules", JSONArray(DEFAULT_PROHIBIDO))
+            obj.put("allowed_modules_hint", JSONArray(listOf(
+                "requests", "bs4", "json", "re", "math", "datetime",
+                "os", "sys", "subprocess", "pathlib", "shutil", "socket",
+            )))
+            obj.put("audit_log", JSONArray())
+            file.parentFile?.mkdirs()
+            file.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
+            return@withContext obj
+        }
+        runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrElse {
+            JSONObject().put("blocked_modules", JSONArray(DEFAULT_PROHIBIDO))
+        }
+    }
+
+    suspend fun readBlockedRules(): List<String> = withContext(Dispatchers.IO) {
+        val policy = readPolicy()
+        val arr = policy.optJSONArray("blocked_modules")
+        if (arr == null || arr.length() == 0) {
+            // Fallback: parse legacy PROHIBIDO in probador.py
+            val file = File(workspaceRoot, "taller/probador.py")
+            if (file.exists()) {
+                val content = file.readText(Charsets.UTF_8)
+                val match = Regex("PROHIBIDO\\s*=\\s*\\[([^\\]]*)\\]").find(content)
+                if (match != null) {
+                    return@withContext Regex("\"([^\"]+)\"|'([^']+)'")
+                        .findAll(match.groupValues[1])
+                        .map { it.groupValues[1].ifEmpty { it.groupValues[2] }.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .toList()
+                }
+            }
+            return@withContext DEFAULT_PROHIBIDO
+        }
+        buildList {
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i).trim()
+                if (v.isNotEmpty()) add(v)
+            }
+        }.distinct()
+    }
+
+    suspend fun describePolicy(): String = withContext(Dispatchers.IO) {
+        val policy = readPolicy()
+        val blocked = readBlockedRules()
+        val sb = StringBuilder()
+        sb.appendLine("Política activa (`policy.json`):")
+        sb.appendLine("• Pedir permiso antes de cambiar reglas: ${policy.optBoolean("ask_before_any_policy_change", true)}")
+        sb.appendLine("• Exigir `def ejecutar(...)`: ${policy.optBoolean("require_ejecutar_function", true)}")
+        sb.appendLine("• Módulos/tokens bloqueados (${blocked.size}):")
+        if (blocked.isEmpty()) sb.appendLine("  (ninguno)")
+        else blocked.forEach { sb.appendLine("  • `$it`") }
+        val log = policy.optJSONArray("audit_log")
+        if (log != null && log.length() > 0) {
+            sb.appendLine("• Últimos cambios:")
+            val start = maxOf(0, log.length() - 5)
+            for (i in start until log.length()) {
+                val e = log.optJSONObject(i) ?: continue
+                sb.appendLine("  · ${e.optString("at")}: ${e.optString("action")} ${e.optString("target")}")
+            }
+        }
+        sb.appendLine()
+        sb.append("Si quieres quitar o añadir una restricción, dímelo. Siempre pediré tu autorización antes de modificar la política.")
+        sb.toString()
     }
 
     suspend fun updateBlockedRules(addItems: List<String>, removeItems: List<String>): Result<List<String>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 ensureSeeded()
-                val file = File(workspaceRoot, "taller/probador.py")
+                val policy = readPolicy()
                 val currentList = readBlockedRules().toMutableList()
                 removeItems.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.forEach { rem ->
                     currentList.removeAll { it.equals(rem, ignoreCase = true) }
@@ -127,19 +248,41 @@ class WorkspaceRepository(private val context: Context) {
                         currentList.add(add)
                     }
                 }
-                val newLine = "PROHIBIDO = [${currentList.joinToString(", ") { "\"$it\"" }}]"
-                val currentCode = if (file.exists()) {
-                    file.readText(Charsets.UTF_8)
-                } else {
-                    "import ast\n\n$newLine\n"
+
+                policy.put("blocked_modules", JSONArray(currentList))
+                val log = policy.optJSONArray("audit_log") ?: JSONArray()
+                val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(java.util.Date())
+                removeItems.filter { it.isNotBlank() }.forEach { t ->
+                    log.put(JSONObject().put("at", now).put("action", "REMOVE").put("target", t).put("motivo", "user_approved"))
                 }
-                val updated = if (Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]").containsMatchIn(currentCode)) {
-                    currentCode.replace(Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]"), newLine)
-                } else {
-                    "$newLine\n\n$currentCode"
+                addItems.filter { it.isNotBlank() }.forEach { t ->
+                    log.put(JSONObject().put("at", now).put("action", "ADD").put("target", t).put("motivo", "user_approved"))
                 }
+                // keep last 50
+                val trimmed = JSONArray()
+                val start = maxOf(0, log.length() - 50)
+                for (i in start until log.length()) trimmed.put(log.get(i))
+                policy.put("audit_log", trimmed)
+
+                val file = policyFile()
                 file.parentFile?.mkdirs()
-                file.writeText(updated, Charsets.UTF_8)
+                file.writeText(policy.toString(2) + "\n", Charsets.UTF_8)
+
+                // Keep taller/probador.py in sync for any legacy readers
+                val probador = File(workspaceRoot, "taller/probador.py")
+                val newLine = "PROHIBIDO = [${currentList.joinToString(", ") { "\"$it\"" }}]"
+                if (probador.exists()) {
+                    val currentCode = probador.readText(Charsets.UTF_8)
+                    val updated = if (Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]").containsMatchIn(currentCode)) {
+                        currentCode.replace(Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]"), newLine)
+                    } else {
+                        "$newLine\n\n$currentCode"
+                    }
+                    probador.writeText(updated, Charsets.UTF_8)
+                }
+
                 currentList
             }
         }

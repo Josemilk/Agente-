@@ -17,3 +17,12 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+
+!signing/
+!signing/debug.keystore
+!signing/README.md
+
+signing/upload.jks
+my-upload-key.jks
+*.jks
+!signing/debug.keystore

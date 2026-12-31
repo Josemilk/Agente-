@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.bridge.AgentBridge
 import com.example.bridge.AgentTools
 import com.example.bridge.AiBrain
+import com.example.bridge.BabyBrainEngine
 import com.example.bridge.LocalModelEngine
 import com.example.data.AgentDatabase
 import com.example.data.LiveStatusLevel
@@ -14,7 +15,7 @@ import kotlinx.coroutines.runBlocking
 /**
  * Puente Kotlin <-> arquitectura Python del agente.
  * Mantiene el mismo contrato (iniciar / enviarMensaje / PEDIR_PERMISO:)
- * conectado en vivo a Firebase AI Logic y a las herramientas nativas.
+ * conectado a Mi IA local (offline), herramientas nativas y opcionalmente Gemini.
  */
 object PuentePython {
     const val PREFIJO_PERMISO = "PEDIR_PERMISO:"
@@ -46,7 +47,8 @@ object PuentePython {
         val ecosystem = com.example.bridge.DeviceEcosystemController(appContext)
         val projectBuilder = com.example.bridge.AndroidProjectBuilder(appContext, workspace, brain)
         val cloudCompiler = com.example.bridge.ApkCloudCompiler(appContext)
-        return AgentBridge(db.agentDao(), workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer)
+        val babyBrain = BabyBrainEngine(appContext)
+        return AgentBridge(db.agentDao(), workspace, tools, brain, localEngine, babyBrain, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer)
     }
 
     fun esSolicitudPermiso(respuesta: String): Boolean =
