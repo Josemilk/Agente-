@@ -40,36 +40,18 @@ jobs:
       - name: Restore release keystore from secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PATH_SECRET: ${{ secrets.KEYSTORE_PATH }}
         run: |
           set -euo pipefail
           OUT="${GITHUB_WORKSPACE}/my-upload-key.jks"
-          if [ -n "${KEYSTORE_BASE64:-}" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$OUT"
-            echo "Keystore restored from KEYSTORE_BASE64"
-          elif [ -n "${KEYSTORE_PATH_SECRET:-}" ]; then
-            # Accept either a filesystem path (unlikely on runners) or Base64 payload stored in KEYSTORE_PATH
-            if [ -f "$KEYSTORE_PATH_SECRET" ]; then
-              cp "$KEYSTORE_PATH_SECRET" "$OUT"
-              echo "Keystore copied from KEYSTORE_PATH file"
-            else
-              echo "$KEYSTORE_PATH_SECRET" | base64 -d > "$OUT" 2>/dev/null || {
-                echo "::error::KEYSTORE_PATH no es un archivo ni Base64 válido."
-                echo "Crea el secreto KEYSTORE_BASE64 con: base64 -w0 tu-keystore.jks"
-                exit 1
-              }
-              echo "Keystore restored from KEYSTORE_PATH (interpreted as Base64)"
-            fi
-          else
-            echo "::error::Falta el keystore de release."
-            echo "Añade el secreto KEYSTORE_BASE64 (recomendado): base64 -w0 my-upload-key.jks"
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::error::Falta el secreto KEYSTORE_BASE64 (contenido del .jks en Base64)."
             exit 1
           fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$OUT"
           test -s "$OUT"
           echo "KEYSTORE_PATH=$OUT" >> "$GITHUB_ENV"
-          # Fingerprints (stable across builds if the same secret is used)
-          echo "=== Release certificate fingerprints (fixed while secrets stay the same) ==="
-          keytool -list -v -keystore "$OUT"             -storepass "$STORE_PASSWORD"             -alias "${KEY_ALIAS:-upload}" 2>/dev/null             | grep -E "Alias name:|SHA1:|SHA256:" || true
+          echo "=== Release certificate fingerprints (fijas mientras no cambies el secreto) ==="
+          keytool -list -v -keystore "$OUT"             -storepass "$STORE_PASSWORD"             -alias "$KEY_ALIAS" 2>/dev/null             | grep -E "Alias name:|SHA1:|SHA256:" || true
 
       - name: Verify fixed debug keystore fingerprints
         run: |
