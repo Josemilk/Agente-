@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.bridge.AgentBridge
 import com.example.bridge.AgentTools
 import com.example.bridge.AiBrain
+import com.example.bridge.BabyBrainEngine
 import com.example.bridge.AndroidProjectBuilder
 import com.example.bridge.ApkCloudCompiler
 import com.example.bridge.CloudCompilerConfig
@@ -99,6 +100,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val tools = AgentTools()
     private val brain = AiBrain()
     private val localEngine = LocalModelEngine(workspace)
+    private val babyBrain = BabyBrainEngine(application)
     private val downloader = ModelDownloader(application)
     private val personalBrainTrainer = PersonalBrainTrainer(application)
     private val personalBrainDir = application.filesDir.resolve("personal_brain")
@@ -107,7 +109,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val projectBuilder = AndroidProjectBuilder(application, workspace, brain)
     private val cloudCompiler = ApkCloudCompiler(application)
     private val bridge = AgentBridge(
-        dao, workspace, tools, brain, localEngine, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer
+        dao, workspace, tools, brain, localEngine, babyBrain, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer
     )
 
     val downloadState: StateFlow<ModelDownloadState> = downloader.state
@@ -194,7 +196,12 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                 workspace.syncHistorialFromMessages(dbMessages)
             }
             val folders = workspace.listFolders()
-            val config = localEngine.loadConfig()
+            // Prefer offline Mi IA by default. Old installs that only had api_gemini
+            // would crash without Firebase — migrate them to mi_ia on first open.
+            var config = localEngine.loadConfig()
+            if (config.engine == "api_gemini" || config.engine.isBlank()) {
+                config = localEngine.activateMiIaEngine()
+            }
             val installed = downloader.listInstalled()
             val compilerCfg = cloudCompiler.loadConfig()
             val projects = projectBuilder.listGeneratedProjectSlugs()
@@ -205,6 +212,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                     installedModels = installed,
                     compilerConfig = compilerCfg,
                     generatedProjects = projects,
+                    liveHeadline = if (config.engine == "mi_ia") "Mi IA local · offline" else config.status,
                 )
             }
         }
@@ -798,11 +806,27 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     localConfig = cfg,
                     liveStage = PipelineStage.IDLE,
-                    liveHeadline = "API activa · Gemini",
+                    liveHeadline = "API opcional · Gemini",
                     liveLevel = LiveStatusLevel.OK,
                 )
             }
-            bridge.emitActivity(PipelineStage.IDLE, "Cambiado a API Gemini (Firebase AI Logic)", LiveStatusLevel.OK)
+            bridge.emitActivity(PipelineStage.IDLE, "Cambiado a API Gemini (opcional; requiere Firebase)", LiveStatusLevel.OK)
+        }
+    }
+
+    fun switchToMiIaEngine() {
+        viewModelScope.launch {
+            localEngine.release()
+            val cfg = localEngine.activateMiIaEngine()
+            _uiState.update {
+                it.copy(
+                    localConfig = cfg,
+                    liveStage = PipelineStage.IDLE,
+                    liveHeadline = "Mi IA local · offline",
+                    liveLevel = LiveStatusLevel.OK,
+                )
+            }
+            bridge.emitActivity(PipelineStage.IDLE, "Cambiado a Mi IA (offline, sin internet)", LiveStatusLevel.OK)
         }
     }
 

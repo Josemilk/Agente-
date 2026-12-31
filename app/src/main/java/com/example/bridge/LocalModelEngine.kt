@@ -45,14 +45,14 @@ class LocalModelEngine(private val workspaceRepository: WorkspaceRepository) {
         return runCatching {
             val json = JSONObject(raw)
             LocalModelConfig(
-                engine = json.optString("engine", "api_gemini"),
+                engine = json.optString("engine", "mi_ia"),
                 localRuntime = json.optString("local_runtime", "llama.cpp"),
                 targetModel = json.optString("target_model", "Qwen3-0.6B-Q4_K_M.gguf"),
                 quantization = json.optString("quantization", "Q4_K_M"),
                 contextLength = json.optInt("context_length", 2048),
                 threads = json.optInt("threads", 4),
                 ggufFileUri = json.optString("gguf_file_uri", ""),
-                status = json.optString("status", "Sin modelo descargado (API Gemini activa)"),
+                status = json.optString("status", "Mi IA local · offline"),
             )
         }.getOrElse { LocalModelConfig() }
     }
@@ -169,7 +169,19 @@ class LocalModelEngine(private val workspaceRepository: WorkspaceRepository) {
         val current = loadConfig()
         val updated = current.copy(
             engine = "api_gemini",
-            status = "API activa · Gemini (Firebase AI Logic)",
+            status = "API opcional · Gemini (requiere Firebase configurado)",
+        )
+        saveConfig(updated)
+        return updated
+    }
+
+    suspend fun activateMiIaEngine(): LocalModelConfig {
+        val current = loadConfig()
+        val updated = current.copy(
+            engine = "mi_ia",
+            targetModel = "mi_ia",
+            ggufFileUri = "",
+            status = "Mi IA local · offline · memoria propia",
         )
         saveConfig(updated)
         return updated

@@ -174,10 +174,10 @@ private fun AgenteApp(vm: AgentViewModel = viewModel()) {
                         isBusy = state.isBusy,
                         logs = logs,
                         memoryMessages = messages,
-                        activeEngineLabel = if (state.localConfig.engine == "local_gguf") {
-                            "Local activo · llama.cpp · ${state.localConfig.targetModel}"
-                        } else {
-                            "API activa · Gemini · ${state.installedModels.size} .gguf en dispositivo"
+                        activeEngineLabel = when (state.localConfig.engine) {
+                            "mi_ia" -> "Mi IA local · offline · sin internet"
+                            "local_gguf" -> "Local activo · llama.cpp · ${state.localConfig.targetModel}"
+                            else -> "API · Gemini · ${state.installedModels.size} .gguf en dispositivo"
                         },
                         onOpenModelSettings = { vm.setShowModelSheet(true) },
                         onOpenSystemPermissions = { vm.setShowPermissionsSheet(true) },
@@ -213,6 +213,7 @@ private fun AgenteApp(vm: AgentViewModel = viewModel()) {
             downloadState = downloadState,
             onDismiss = { vm.setShowModelSheet(false) },
             onSwitchToApi = vm::switchToApiEngine,
+            onSwitchToMiIa = vm::switchToMiIaEngine,
             onDownloadModel = vm::downloadGgufModel,
             onCancelDownload = vm::cancelModelDownload,
             onActivateInstalled = vm::activateInstalledModel,

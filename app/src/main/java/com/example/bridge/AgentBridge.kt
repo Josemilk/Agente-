@@ -32,6 +32,7 @@ class AgentBridge(
     private val tools: AgentTools,
     private val brain: AiBrain,
     val localEngine: LocalModelEngine,
+    val babyBrain: BabyBrainEngine,
     val downloader: ModelDownloader? = null,
     val appManager: DeviceAppManager? = null,
     val ecosystem: DeviceEcosystemController? = null,
@@ -525,6 +526,25 @@ class AgentBridge(
                     )
                 )
                 workspace.appendHistorialJson("model", question)
+                return
+            }
+
+            // Mi IA local (offline memory learner) — default path, no Gemini / no internet
+            if (localCfg.engine == "mi_ia") {
+                emitActivity(PipelineStage.HERRAMIENTAS, "Mi IA local · memoria", LiveStatusLevel.THINKING)
+                onLiveChange(PipelineStage.HERRAMIENTAS, "Pensando con Mi IA…", LiveStatusLevel.THINKING)
+                val reply = babyBrain.reply(userText)
+                dao.insertMessage(
+                    MessageEntity(
+                        sender = MessageSender.AGENT.name,
+                        text = reply,
+                        timestampMs = System.currentTimeMillis(),
+                        toolBadge = "mi_ia",
+                    )
+                )
+                workspace.appendHistorialJson("model", reply)
+                onLiveChange(PipelineStage.IDLE, "Mi IA · offline", LiveStatusLevel.OK)
+                emitActivity(PipelineStage.IDLE, "Mi IA respondió", LiveStatusLevel.OK)
                 return
             }
 

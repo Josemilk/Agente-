@@ -27,6 +27,7 @@ class WorkspaceRepository(private val context: Context) {
             File(workspaceRoot, "taller").mkdirs()
             File(workspaceRoot, "datos").mkdirs()
             File(workspaceRoot, "modelo_local").mkdirs()
+            File(workspaceRoot, "mi_ia").mkdirs()
 
             // Refresh legacy or jargon-heavy agente.md while preserving user's personal notes
             val specFile = File(workspaceRoot, "agente.md")
@@ -72,7 +73,7 @@ class WorkspaceRepository(private val context: Context) {
                 policy.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
             }
         }
-        listOf("politica.py", "taller/probador.py", "taller/creador.py", "agente.py").forEach { rel ->
+        listOf("politica.py", "taller/probador.py", "taller/creador.py", "agente.py", "mi_ia/cerebro.py", "mi_ia/main.py", "mi_ia/memoria.json").forEach { rel ->
             val dest = File(workspaceRoot, rel)
             if (!dest.exists()) {
                 copyAssetsIfMissing("$ROOT_DIR_NAME/$rel", dest)

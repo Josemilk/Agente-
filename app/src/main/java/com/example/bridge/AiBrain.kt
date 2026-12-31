@@ -285,27 +285,42 @@ class AiBrain {
 
         val historyContents = buildValidChatHistory(chatTurns)
 
-        return runWithFallback(
-            primary = primaryChat,
-            fallback = fallbackChat,
-            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
-            onBeforeFallback = { onChunk("") },
-        ) { model ->
-            val sb = StringBuilder()
-            val flow = if (historyContents.isNotEmpty()) {
-                model.startChat(history = historyContents).sendMessageStream(userPrompt)
-            } else {
-                model.generateContentStream(userPrompt)
-            }
-            flow.collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    sb.append(delta)
-                    onChunk(sb.toString())
+        return try {
+            runWithFallback(
+                primary = primaryChat,
+                fallback = fallbackChat,
+                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                onBeforeFallback = { onChunk("") },
+            ) { model ->
+                val sb = StringBuilder()
+                val flow = if (historyContents.isNotEmpty()) {
+                    model.startChat(history = historyContents).sendMessageStream(userPrompt)
+                } else {
+                    model.generateContentStream(userPrompt)
                 }
+                flow.collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        sb.append(delta)
+                        onChunk(sb.toString())
+                    }
+                }
+                sb.toString().trim()
             }
-            sb.toString().trim()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("FirebaseApp is not initialized", ignoreCase = true) ||
+                msg.contains("Default FirebaseApp", ignoreCase = true)
+            ) {
+                error(
+                    "Gemini/Firebase no está configurado en este dispositivo. " +
+                        "En Motor de IA elige **Mi IA · local offline** (no necesita internet ni API).",
+                )
+            }
+            throw e
         }
     }
 

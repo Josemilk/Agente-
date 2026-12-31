@@ -85,6 +85,7 @@ fun ModelSettingsSheet(
     downloadState: ModelDownloadState,
     onDismiss: () -> Unit,
     onSwitchToApi: () -> Unit,
+    onSwitchToMiIa: () -> Unit,
     onDownloadModel: (url: String, fileName: String) -> Unit,
     onCancelDownload: () -> Unit,
     onActivateInstalled: (InstalledModelFile) -> Unit,
@@ -108,7 +109,9 @@ fun ModelSettingsSheet(
     var trainerEndpoint by remember(trainerSettings.endpoint) { mutableStateOf(trainerSettings.endpoint) }
     var baseModelId by remember(trainerSettings.baseModelId) { mutableStateOf(trainerSettings.baseModelId) }
     var trainerToken by remember { mutableStateOf("") }
-    val isApiActive = localConfig.engine != "local_gguf"
+    val isApiActive = localConfig.engine == "api_gemini"
+    val isMiIaActive = localConfig.engine == "mi_ia"
+    val isGgufActive = localConfig.engine == "local_gguf"
     val isDownloading = downloadState is ModelDownloadState.Downloading
 
     ModalBottomSheet(
@@ -242,7 +245,43 @@ fun ModelSettingsSheet(
                 }
             }
 
-            // Active Cloud API card
+            // Mi IA local (default offline engine)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (isMiIaActive) FolderGreenTint else SurfaceSoft)
+                    .border(
+                        width = if (isMiIaActive) 1.5.dp else 1.dp,
+                        color = if (isMiIaActive) ObsidianBlack else SurfaceBorder,
+                        shape = RoundedCornerShape(18.dp),
+                    )
+                    .clickable(onClick = onSwitchToMiIa)
+                    .padding(14.dp)
+                    .testTag("engine_mi_ia_card"),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Memory, contentDescription = null, tint = ObsidianBlack)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Mi IA · local offline",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary,
+                        )
+                        Text(
+                            text = "Sin internet. Aprende de lo que le enseñas y guarda en memoria.json",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary,
+                        )
+                    }
+                    if (isMiIaActive) {
+                        Box(modifier = Modifier.size(10.dp).background(LiveGreen, CircleShape))
+                    }
+                }
+            }
+
+            // Optional Cloud API card (requires Firebase / Gemini — not required for Mi IA)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -262,12 +301,12 @@ fun ModelSettingsSheet(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "API en la nube · Gemini",
+                            text = "API en la nube · Gemini (opcional)",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = InkPrimary,
                         )
                         Text(
-                            text = "Firebase AI Logic · ideal para buscar en web y crear herramientas",
+                            text = "Solo si tienes Firebase configurado. No es necesario para Mi IA.",
                             style = MaterialTheme.typography.bodySmall,
                             color = InkSecondary,
                         )
@@ -358,7 +397,7 @@ fun ModelSettingsSheet(
                     color = InkPrimary,
                 )
                 installedModels.forEach { model ->
-                    val isActive = !isApiActive && localConfig.targetModel == model.fileName
+                    val isActive = isGgufActive && localConfig.targetModel == model.fileName
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
