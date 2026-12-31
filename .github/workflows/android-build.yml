@@ -16,9 +16,16 @@ concurrency:
 
 jobs:
   build:
-    name: Compile and test Android app
+    name: Compile and sign Android app
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
+    env:
+      # Fixed release signing from GitHub Secrets (same cert → same SHA-1 / SHA-256)
+      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
 
     steps:
       - name: Checkout
@@ -30,15 +37,49 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Generate temporary debug signing keystore
+      - name: Restore release keystore from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PATH_SECRET: ${{ secrets.KEYSTORE_PATH }}
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/my-upload-key.jks"
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$OUT"
+            echo "Keystore restored from KEYSTORE_BASE64"
+          elif [ -n "${KEYSTORE_PATH_SECRET:-}" ]; then
+            # Accept either a filesystem path (unlikely on runners) or Base64 payload stored in KEYSTORE_PATH
+            if [ -f "$KEYSTORE_PATH_SECRET" ]; then
+              cp "$KEYSTORE_PATH_SECRET" "$OUT"
+              echo "Keystore copied from KEYSTORE_PATH file"
+            else
+              echo "$KEYSTORE_PATH_SECRET" | base64 -d > "$OUT" 2>/dev/null || {
+                echo "::error::KEYSTORE_PATH no es un archivo ni Base64 válido."
+                echo "Crea el secreto KEYSTORE_BASE64 con: base64 -w0 tu-keystore.jks"
+                exit 1
+              }
+              echo "Keystore restored from KEYSTORE_PATH (interpreted as Base64)"
+            fi
+          else
+            echo "::error::Falta el keystore de release."
+            echo "Añade el secreto KEYSTORE_BASE64 (recomendado): base64 -w0 my-upload-key.jks"
+            exit 1
+          fi
+          test -s "$OUT"
+          echo "KEYSTORE_PATH=$OUT" >> "$GITHUB_ENV"
+          # Fingerprints (stable across builds if the same secret is used)
+          echo "=== Release certificate fingerprints (fixed while secrets stay the same) ==="
+          keytool -list -v -keystore "$OUT"             -storepass "$STORE_PASSWORD"             -alias "${KEY_ALIAS:-upload}" 2>/dev/null             | grep -E "Alias name:|SHA1:|SHA256:" || true
+
+      - name: Verify fixed debug keystore fingerprints
+        run: |
+          DBG="${GITHUB_WORKSPACE}/signing/debug.keystore"
+          if [ -f "$DBG" ]; then
+            echo "=== Debug certificate fingerprints (repo signing/debug.keystore) ==="
+            keytool -list -v -keystore "$DBG" -storepass android -alias androiddebugkey               | grep -E "Alias name:|SHA1:|SHA256:" || true
+          else
+            echo "WARNING: signing/debug.keystore missing"
+          fi
 
       - name: Install Android platform
         env:
@@ -61,12 +102,27 @@ jobs:
             python -m py_compile trainer/kaggle_kernel/main.py
           fi
 
-      - name: Compile debug APK
+      - name: Compile signed release APK
+        run: |
+          gradle --no-daemon --stacktrace :app:assembleRelease
+          echo "=== APK signing cert (apksigner) ==="
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          $ANDROID_HOME/build-tools/*/apksigner verify --print-certs "$APK" 2>/dev/null             | grep -E "SHA-1|SHA-256|Signer" || true
+
+      - name: Compile debug APK (fixed debug.keystore)
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Run unit tests
         continue-on-error: true
         run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Agente-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
