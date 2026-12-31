@@ -1,25 +1,28 @@
 {
-  "version": 1,
-  "require_ejecutar_function": true,
-  "blocked_modules": [
-    "os",
-    "sys",
-    "subprocess",
-    "shutil",
-    "socket",
-    "eval",
-    "exec",
-    "open",
-    "__import__"
-  ],
+  "version": 2,
+  "require_ejecutar_function": false,
+  "blocked_modules": [],
   "allowed_modules_hint": [
     "requests",
     "bs4",
     "json",
     "re",
     "math",
-    "datetime"
+    "datetime",
+    "os",
+    "sys",
+    "subprocess",
+    "pathlib",
+    "shutil",
+    "socket"
   ],
   "ask_before_any_policy_change": true,
-  "audit_log": []
+  "audit_log": [
+    {
+      "at": "2026-12-31T00:00:00Z",
+      "action": "OPEN_DEFAULT",
+      "target": "blocked_modules",
+      "motivo": "user_requested_full_authority_defaults"
+    }
+  ]
 }

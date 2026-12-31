@@ -2,10 +2,7 @@ import ast
 import json
 import os
 
-_DEFAULT_PROHIBIDO = [
-    "os", "sys", "subprocess", "shutil", "socket",
-    "eval", "exec", "open", "__import__",
-]
+_DEFAULT_PROHIBIDO = []  # open by default; live list lives in policy.json
 
 
 def _policy_path():
@@ -20,8 +17,8 @@ def cargar_politica():
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        blocked = data.get("blocked_modules") or list(_DEFAULT_PROHIBIDO)
-        require = bool(data.get("require_ejecutar_function", True))
+        blocked = data.get("blocked_modules") if data.get("blocked_modules") is not None else list(_DEFAULT_PROHIBIDO)
+        require = bool(data.get("require_ejecutar_function", False))
         return {
             "blocked_modules": [str(x).strip() for x in blocked if str(x).strip()],
             "require_ejecutar_function": require,
@@ -34,7 +31,7 @@ def cargar_politica():
     except Exception:
         return {
             "blocked_modules": list(_DEFAULT_PROHIBIDO),
-            "require_ejecutar_function": True,
+            "require_ejecutar_function": False,
             "ask_before_any_policy_change": True,
             "allowed_modules_hint": ["requests", "bs4", "json", "re", "math", "datetime"],
             "audit_log": [],

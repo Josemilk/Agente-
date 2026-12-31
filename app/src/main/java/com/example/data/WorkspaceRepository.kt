@@ -10,7 +10,7 @@ import java.io.File
 
 private const val TAG = "WorkspaceRepository"
 private const val ROOT_DIR_NAME = "python"
-val DEFAULT_PROHIBIDO = listOf("os", "sys", "subprocess", "shutil", "socket", "eval", "exec", "open", "__import__")
+val DEFAULT_PROHIBIDO = emptyList<String>() // open policy by default; editable via policy.json
 
 class WorkspaceRepository(private val context: Context) {
 
@@ -18,7 +18,7 @@ class WorkspaceRepository(private val context: Context) {
         get() = File(context.filesDir, ROOT_DIR_NAME)
 
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
-        val marker = File(workspaceRoot, ".seeded_v6")
+        val marker = File(workspaceRoot, ".seeded_v7")
         if (!marker.exists()) {
             // Copy missing asset files without overwriting user-edited files
             copyAssetsIfMissing(ROOT_DIR_NAME, workspaceRoot)
@@ -55,22 +55,57 @@ class WorkspaceRepository(private val context: Context) {
             }
 
             marker.writeText("ok")
-            Log.d(TAG, "Ensured v6 python workspace with policy.json at ${workspaceRoot.absolutePath}")
+            Log.d(TAG, "Ensured v7 python workspace with open policy.json at ${workspaceRoot.absolutePath}")
         }
-        // Always ensure policy.json exists (also for installs already seeded before v6)
+        // Ensure policy.json exists and migrate to open defaults (v7) when still locked
         val policy = File(workspaceRoot, "policy.json")
         if (!policy.exists()) {
             copyAssetsIfMissing("$ROOT_DIR_NAME/policy.json", policy)
-            if (!policy.exists()) {
-                val obj = org.json.JSONObject()
-                obj.put("version", 1)
-                obj.put("require_ejecutar_function", true)
-                obj.put("ask_before_any_policy_change", true)
-                obj.put("blocked_modules", org.json.JSONArray(DEFAULT_PROHIBIDO))
-                obj.put("allowed_modules_hint", org.json.JSONArray(listOf("requests", "bs4", "json", "re", "math", "datetime")))
-                obj.put("audit_log", org.json.JSONArray())
-                policy.parentFile?.mkdirs()
-                policy.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
+        }
+        if (!policy.exists()) {
+            val obj = org.json.JSONObject()
+            obj.put("version", 2)
+            obj.put("require_ejecutar_function", false)
+            obj.put("ask_before_any_policy_change", true)
+            obj.put("blocked_modules", org.json.JSONArray())
+            obj.put("allowed_modules_hint", org.json.JSONArray(listOf(
+                "requests", "bs4", "json", "re", "math", "datetime",
+                "os", "sys", "subprocess", "pathlib", "shutil", "socket",
+            )))
+            obj.put("audit_log", org.json.JSONArray())
+            policy.parentFile?.mkdirs()
+            policy.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
+        } else {
+            // One-time unlock: clear legacy blocked_modules the user asked to remove
+            runCatching {
+                val obj = org.json.JSONObject(policy.readText(Charsets.UTF_8))
+                val ver = obj.optInt("version", 1)
+                if (ver < 2) {
+                    obj.put("version", 2)
+                    obj.put("require_ejecutar_function", false)
+                    obj.put("blocked_modules", org.json.JSONArray())
+                    val log = obj.optJSONArray("audit_log") ?: org.json.JSONArray()
+                    log.put(
+                        org.json.JSONObject()
+                            .put("at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                timeZone = java.util.TimeZone.getTimeZone("UTC")
+                            }.format(java.util.Date()))
+                            .put("action", "OPEN_DEFAULT")
+                            .put("target", "blocked_modules")
+                            .put("motivo", "migrate_v7_user_requested_authority"),
+                    )
+                    obj.put("audit_log", log)
+                    policy.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
+                    // Sync empty PROHIBIDO into probador.py if present
+                    val probador = File(workspaceRoot, "taller/probador.py")
+                    if (probador.exists()) {
+                        val code = probador.readText(Charsets.UTF_8)
+                        val updated = if (Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]").containsMatchIn(code)) {
+                            code.replace(Regex("PROHIBIDO\\s*=\\s*\\[[^\\]]*\\]"), "PROHIBIDO = []")
+                        } else code
+                        probador.writeText(updated, Charsets.UTF_8)
+                    }
+                }
             }
         }
         listOf("politica.py", "taller/probador.py", "taller/creador.py", "agente.py", "mi_ia/cerebro.py", "mi_ia/main.py", "mi_ia/memoria.json").forEach { rel ->
@@ -129,11 +164,14 @@ class WorkspaceRepository(private val context: Context) {
         val file = policyFile()
         if (!file.exists()) {
             val obj = JSONObject()
-            obj.put("version", 1)
-            obj.put("require_ejecutar_function", true)
+            obj.put("version", 2)
+            obj.put("require_ejecutar_function", false)
             obj.put("ask_before_any_policy_change", true)
             obj.put("blocked_modules", JSONArray(DEFAULT_PROHIBIDO))
-            obj.put("allowed_modules_hint", JSONArray(listOf("requests", "bs4", "json", "re", "math", "datetime")))
+            obj.put("allowed_modules_hint", JSONArray(listOf(
+                "requests", "bs4", "json", "re", "math", "datetime",
+                "os", "sys", "subprocess", "pathlib", "shutil", "socket",
+            )))
             obj.put("audit_log", JSONArray())
             file.parentFile?.mkdirs()
             file.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
