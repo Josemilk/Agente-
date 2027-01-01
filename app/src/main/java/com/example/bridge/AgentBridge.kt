@@ -376,8 +376,8 @@ class AgentBridge(
                 return
             }
 
-            // 3. Approval-gated real AI image generation (Gemini Nano Banana 2.1)
-            val imageProposal = detectImageGenerationOrder(userText, lower, recentChatRows)
+            // 3. Approval-gated real AI image generation (Gemini / FLUX.1 Schnell / SDXL / Web)
+            val imageProposal = detectImageGenerationOrder(userText, lower, recentChatRows, localCfg.imageEngine)
             if (imageProposal != null) {
                 insertApprovalRequest(
                     kind = ApprovalKind.GENERATE_IMAGE,
@@ -491,24 +491,37 @@ class AgentBridge(
                 return
             }
 
-            // Direct order: download / install a real GGUF local model
+            // Direct order: download / install a real GGUF local model (or diffusion GGUF weight)
             val wantsModelDownload =
                 (lower.contains("descarga") || lower.contains("baja") || lower.contains("instala")) &&
-                    (lower.contains("modelo") || lower.contains("qwen") || lower.contains("gguf") || lower.contains("llama"))
+                    (lower.contains("modelo") || lower.contains("qwen") || lower.contains("gguf") ||
+                        lower.contains("llama") || lower.contains("vext") || lower.contains("pentest") ||
+                        lower.contains("coder") || lower.contains("foundation") || lower.contains("dolphin") ||
+                        lower.contains("sdxl") || lower.contains("stable diffusion") || lower.contains("flux"))
             if (wantsModelDownload) {
                 val explicitUrl = Regex("https?://\\S+\\.gguf", RegexOption.IGNORE_CASE)
                     .find(userText)?.value
-                val preset = when {
-                    lower.contains("1.5b") || lower.contains("1_5b") -> PRESET_GGUF_MODELS[2]
-                    lower.contains("0.5b") || lower.contains("2.5") -> PRESET_GGUF_MODELS[1]
-                    else -> PRESET_GGUF_MODELS[0]
-                }
-                val targetUrl = explicitUrl ?: preset.downloadUrl
+                val preset = if (explicitUrl == null) findPresetForQuery(lower) else null
+                val targetUrl = explicitUrl ?: "PRESET|${preset?.id ?: "qwen3_0_6b"}"
                 val targetName = explicitUrl?.substringAfterLast("/")?.takeIf { it.endsWith(".gguf", true) }
-                    ?: preset.fileName
-                val sizeInfo = if (explicitUrl != null) "URL personalizada" else preset.sizeLabel
-
-                val question = "PEDIR_PERMISO: ¿Descargo e instalo **$targetName** ($sizeInfo) desde internet y lo cargo en `llama.cpp`?"
+                    ?: preset?.displayName
+                    ?: "Qwen3-0.6B-Q4_K_M.gguf"
+                val sizeInfo = if (explicitUrl != null) "URL personalizada" else preset?.sizeLabel ?: "~480 MB"
+                val isDiffusion = if (explicitUrl != null) {
+                    isDiffusionModelFileName(targetName)
+                } else {
+                    preset?.canRunInLlamaCpp == false
+                }
+                val actionDesc = if (isDiffusion) {
+                    "Descargar peso GGUF $targetName ($sizeInfo) y activar generación vía API Hugging Face"
+                } else {
+                    "Descargar $targetName ($sizeInfo) e instalar en llama.cpp"
+                }
+                val question = if (isDiffusion) {
+                    "PEDIR_PERMISO: ¿Descargo **$targetName** ($sizeInfo) desde Hugging Face y configuro ese motor para generar imágenes?"
+                } else {
+                    "PEDIR_PERMISO: ¿Descargo e instalo **$targetName** ($sizeInfo) desde internet y lo cargo en `llama.cpp`?"
+                }
                 onLiveChange(PipelineStage.APROBACION, "Esperando permiso…", LiveStatusLevel.WEB)
                 emitActivity(PipelineStage.APROBACION, "PEDIR_PERMISO descarga → $targetName", LiveStatusLevel.WEB)
                 dao.insertMessage(
@@ -517,7 +530,7 @@ class AgentBridge(
                         text = question.removePrefix("PEDIR_PERMISO:").trim(),
                         timestampMs = System.currentTimeMillis(),
                         approvalToolName = targetName,
-                        approvalDescription = "Descargar $targetName ($sizeInfo) e instalar en llama.cpp",
+                        approvalDescription = actionDesc,
                         approvalOriginalPrompt = userText,
                         approvalKind = ApprovalKind.DOWNLOAD_MODEL.name,
                         approvalStatus = ApprovalStatus.PENDING.name,
@@ -803,22 +816,74 @@ class AgentBridge(
             return
         }
         dao.updateApprovalStatus(messageId, ApprovalStatus.APPROVED.name)
-        onLiveChange(PipelineStage.HERRAMIENTAS, "Descargando ${approval.toolName}…", LiveStatusLevel.WEB)
-        emitActivity(PipelineStage.HERRAMIENTAS, "Iniciando descarga de ${approval.toolName}", LiveStatusLevel.WEB)
+
+        var preset: PresetGgufModel? = null
+        var resolvedUrl = url
+        var resolvedFileName = approval.toolName
+
+        if (url.startsWith("PRESET|")) {
+            val presetId = url.removePrefix("PRESET|").trim()
+            preset = PRESET_GGUF_MODELS.firstOrNull { it.id == presetId }
+            if (preset == null) {
+                saveErrorReply("No encontré la configuración para ${approval.toolName}.", onLiveChange)
+                return
+            }
+            onLiveChange(PipelineStage.HERRAMIENTAS, "Buscando ${preset.displayName} en Hugging Face…", LiveStatusLevel.WEB)
+            emitActivity(PipelineStage.HERRAMIENTAS, "Resolviendo archivo .gguf de ${preset.displayName}", LiveStatusLevel.WEB)
+            val resolved = dl.resolvePresetDownload(preset)
+            if (resolved.isFailure) {
+                saveErrorReply(
+                    resolved.exceptionOrNull()?.localizedMessage ?: "No encontré archivo .gguf para ${preset.displayName}.",
+                    onLiveChange,
+                )
+                return
+            }
+            val pair = resolved.getOrThrow()
+            resolvedUrl = pair.first
+            resolvedFileName = pair.second
+        }
+
+        onLiveChange(PipelineStage.HERRAMIENTAS, "Descargando $resolvedFileName…", LiveStatusLevel.WEB)
+        emitActivity(PipelineStage.HERRAMIENTAS, "Iniciando descarga de $resolvedFileName", LiveStatusLevel.WEB)
 
         val result = dl.download(
-            url = url,
-            fileName = approval.toolName,
+            url = resolvedUrl,
+            fileName = resolvedFileName,
             onProgressPercent = { pct, read, total ->
                 onLiveChange(
                     PipelineStage.HERRAMIENTAS,
-                    "Descargando ${approval.toolName} · $pct% (${formatBytes(read)} / ${formatBytes(total)})",
+                    "Descargando $resolvedFileName · $pct% (${formatBytes(read)} / ${formatBytes(total)})",
                     LiveStatusLevel.WEB,
                 )
             },
         )
 
         result.onSuccess { installed ->
+            val isDiffusion = preset?.canRunInLlamaCpp == false || isDiffusionModelFileName(installed.fileName)
+            if (isDiffusion) {
+                val imgEngine = if (preset?.id == "flux_1_schnell" || installed.fileName.lowercase().contains("flux")) {
+                    "hf_flux_schnell"
+                } else {
+                    "hf_sdxl"
+                }
+                localEngine.setImageEngine(imgEngine)
+                val label = if (imgEngine == "hf_flux_schnell") "FLUX.1 Schnell" else "Stable Diffusion XL"
+                val msg = "Listo. Descargué el peso **${installed.fileName}** (${formatBytes(installed.sizeBytes)}) y activé **$label** para generar imágenes vía API de Hugging Face."
+                dao.insertMessage(
+                    MessageEntity(
+                        sender = MessageSender.AGENT.name,
+                        text = msg,
+                        timestampMs = System.currentTimeMillis(),
+                        toolBadge = "peso GGUF · $label",
+                    )
+                )
+                workspace.appendHistorialJson("model", msg)
+                onLiveChange(PipelineStage.IDLE, "Imagen activa · $label", LiveStatusLevel.OK)
+                emitActivity(PipelineStage.HABILIDADES, "Peso de imagen guardado: ${installed.fileName}", LiveStatusLevel.OK)
+                onModelInstalled()
+                return
+            }
+
             onLiveChange(PipelineStage.TALLER, "Cargando ${installed.fileName} en llama.cpp…", LiveStatusLevel.WORKSHOP)
             emitActivity(PipelineStage.TALLER, "Descargado ${installed.fileName} (${formatBytes(installed.sizeBytes)}). Cargando en llama.cpp…", LiveStatusLevel.OK)
 
@@ -843,7 +908,7 @@ class AgentBridge(
                 onModelInstalled()
             }
         }.onFailure { err ->
-            saveErrorReply("No pude descargar ${approval.toolName}: ${err.localizedMessage ?: "error de red"}", onLiveChange)
+            saveErrorReply("No pude descargar $resolvedFileName: ${err.localizedMessage ?: "error de red"}", onLiveChange)
         }
     }
 
@@ -1397,6 +1462,7 @@ class AgentBridge(
         userText: String,
         lower: String,
         recentChatRows: List<MessageEntity>,
+        selectedImageEngine: String = "gemini_imagen",
     ): ActionProposal? {
         val norm = lower.stripAccents()
         val isPureMetaQuestion = norm.startsWith("por que") || norm.startsWith("que es") || norm.startsWith("cuales son")
@@ -1490,10 +1556,23 @@ class AgentBridge(
         }
 
         val cleanPrompt = promptForImage.trim().ifBlank { userText.trim() }
+        if (selectedImageEngine == "web_wikimedia") {
+            return ActionProposal(
+                targetLabel = "Buscar imagen en la web",
+                explanation = "Buscar y descargar imagen web para: \"$cleanPrompt\"",
+                question = "Voy a buscar en la web una imagen para **\"${cleanPrompt.take(140)}\"** y mostrártela aquí en el chat. ¿Me autorizas?",
+                payload = "WEB|$cleanPrompt",
+            )
+        }
+        val engineLabel = when (selectedImageEngine) {
+            "hf_flux_schnell" -> "FLUX.1 Schnell (Hugging Face)"
+            "hf_sdxl" -> "Stable Diffusion XL (Hugging Face)"
+            else -> "Gemini"
+        }
         return ActionProposal(
             targetLabel = "Generar imagen",
-            explanation = "Generar imagen con Gemini: \"$cleanPrompt\"",
-            question = "Voy a generar la imagen para **\"${cleanPrompt.take(140)}\"** y devolvértela aquí en el chat. ¿Me autorizas?",
+            explanation = "Generar imagen con $engineLabel: \"$cleanPrompt\"",
+            question = "Voy a generar la imagen con **$engineLabel** para **\"${cleanPrompt.take(140)}\"** y devolvértela aquí en el chat. ¿Me autorizas?",
             payload = "AI|$cleanPrompt",
         )
     }
@@ -1794,25 +1873,91 @@ class AgentBridge(
                 }
 
                 else -> {
-                    onLiveChange(PipelineStage.TALLER, "Generando imagen…", LiveStatusLevel.WORKSHOP)
-                    emitActivity(PipelineStage.TALLER, "Generando imagen con Gemini: ${arg.take(60)}", LiveStatusLevel.WORKSHOP)
-                    val bitmap = brain.generateImage(arg)
-                    kotlinx.coroutines.withContext(Dispatchers.IO) {
-                        java.io.FileOutputStream(outFile).use { fos ->
-                            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
+                    val imgEngine = localEngine.loadConfig().imageEngine
+                    when (imgEngine) {
+                        "hf_flux_schnell" -> {
+                            onLiveChange(PipelineStage.TALLER, "Generando con FLUX.1 Schnell…", LiveStatusLevel.WORKSHOP)
+                            emitActivity(PipelineStage.TALLER, "Generando imagen con FLUX.1 Schnell: ${arg.take(60)}", LiveStatusLevel.WORKSHOP)
+                            tools.generarImagenHuggingFace(
+                                promptText = arg,
+                                modelId = "black-forest-labs/FLUX.1-schnell",
+                                hfToken = workspace.readHfToken(),
+                                destFile = outFile,
+                            ).getOrThrow()
+                            val caption = "Imagen generada con **FLUX.1 Schnell** para: **${arg.take(140)}**"
+                            dao.insertMessage(
+                                MessageEntity(
+                                    sender = MessageSender.AGENT.name,
+                                    text = caption,
+                                    timestampMs = System.currentTimeMillis(),
+                                    toolBadge = "FLUX.1 Schnell",
+                                    imagePath = outFile.absolutePath,
+                                )
+                            )
+                            workspace.appendHistorialJson("model", caption)
+                        }
+
+                        "hf_sdxl" -> {
+                            onLiveChange(PipelineStage.TALLER, "Generando con Stable Diffusion XL…", LiveStatusLevel.WORKSHOP)
+                            emitActivity(PipelineStage.TALLER, "Generando imagen con SDXL: ${arg.take(60)}", LiveStatusLevel.WORKSHOP)
+                            tools.generarImagenHuggingFace(
+                                promptText = arg,
+                                modelId = "stabilityai/stable-diffusion-xl-base-1.0",
+                                hfToken = workspace.readHfToken(),
+                                destFile = outFile,
+                            ).getOrThrow()
+                            val caption = "Imagen generada con **Stable Diffusion XL** para: **${arg.take(140)}**"
+                            dao.insertMessage(
+                                MessageEntity(
+                                    sender = MessageSender.AGENT.name,
+                                    text = caption,
+                                    timestampMs = System.currentTimeMillis(),
+                                    toolBadge = "Stable Diffusion XL",
+                                    imagePath = outFile.absolutePath,
+                                )
+                            )
+                            workspace.appendHistorialJson("model", caption)
+                        }
+
+                        "web_wikimedia" -> {
+                            onLiveChange(PipelineStage.HERRAMIENTAS, "Buscando imagen en la web…", LiveStatusLevel.WEB)
+                            emitActivity(PipelineStage.HERRAMIENTAS, "Buscando imagen web para: ${arg.take(60)}", LiveStatusLevel.WEB)
+                            val (file, sourceUrl) = tools.buscarYDescargarImagen(arg, outFile).getOrThrow()
+                            val caption = "Imagen encontrada en la web para **${arg.take(120)}**\nFuente: $sourceUrl"
+                            dao.insertMessage(
+                                MessageEntity(
+                                    sender = MessageSender.AGENT.name,
+                                    text = caption,
+                                    timestampMs = System.currentTimeMillis(),
+                                    toolBadge = "Wikimedia Commons",
+                                    imagePath = file.absolutePath,
+                                )
+                            )
+                            workspace.appendHistorialJson("model", caption)
+                        }
+
+                        else -> {
+                            onLiveChange(PipelineStage.TALLER, "Generando imagen…", LiveStatusLevel.WORKSHOP)
+                            emitActivity(PipelineStage.TALLER, "Generando imagen con Gemini: ${arg.take(60)}", LiveStatusLevel.WORKSHOP)
+                            val bitmap = brain.generateImage(arg)
+                            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                java.io.FileOutputStream(outFile).use { fos ->
+                                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
+                                }
+                            }
+                            val caption = "Imagen generada para: **${arg.take(140)}**"
+                            dao.insertMessage(
+                                MessageEntity(
+                                    sender = MessageSender.AGENT.name,
+                                    text = caption,
+                                    timestampMs = System.currentTimeMillis(),
+                                    toolBadge = "gemini-nano-banana-2.1",
+                                    imagePath = outFile.absolutePath,
+                                )
+                            )
+                            workspace.appendHistorialJson("model", caption)
                         }
                     }
-                    val caption = "Imagen generada para: **${arg.take(140)}**"
-                    dao.insertMessage(
-                        MessageEntity(
-                            sender = MessageSender.AGENT.name,
-                            text = caption,
-                            timestampMs = System.currentTimeMillis(),
-                            toolBadge = "gemini-nano-banana-2.1",
-                            imagePath = outFile.absolutePath,
-                        )
-                    )
-                    workspace.appendHistorialJson("model", caption)
                 }
             }
             emitActivity(PipelineStage.HABILIDADES, "Imagen guardada: ${outFile.name}", LiveStatusLevel.OK)
@@ -1823,13 +1968,19 @@ class AgentBridge(
             Log.e(TAG, "Error handling image request ($mode)", e)
             val errMsg = e.localizedMessage ?: "error de conexión o permisos"
             if (mode == "AI") {
+                val activeEngine = runCatching { localEngine.loadConfig().imageEngine }.getOrDefault("gemini_imagen")
                 val cleanQuery = arg
                     .replace(Regex("(?i)^.*?(?:imagen(?:es)?|fotos?|dibujo|ilustraci[oó]n|logo)\\s*(?:de|sobre|del|de\\s+la|de\\s+un|de\\s+una)?\\s*"), "")
                     .trim()
                     .ifBlank { arg.take(60) }
-                val offerMsg = "No pude generar la imagen con IA porque este modelo en Firebase requiere el plan Blaze ($errMsg).\n\n¿Quieres que busque y descargue una imagen real de **\"$cleanQuery\"** desde internet?"
+                val reason = if (activeEngine == "hf_flux_schnell" || activeEngine == "hf_sdxl") {
+                    "No pude generar la imagen en Hugging Face ($errMsg)."
+                } else {
+                    "No pude generar la imagen con Gemini porque este modelo en Firebase requiere el plan Blaze ($errMsg)."
+                }
+                val offerMsg = "$reason\n\n¿Quieres que busque y descargue una imagen real de **\"$cleanQuery\"** desde internet?"
                 onLiveChange(PipelineStage.APROBACION, "Esperando permiso…", LiveStatusLevel.WEB)
-                emitActivity(PipelineStage.APROBACION, "Gemini imagen requiere Blaze · ofreciendo búsqueda web", LiveStatusLevel.WEB)
+                emitActivity(PipelineStage.APROBACION, "Error en motor de imagen · ofreciendo búsqueda web", LiveStatusLevel.WEB)
                 dao.insertMessage(
                     MessageEntity(
                         sender = MessageSender.AGENT.name,

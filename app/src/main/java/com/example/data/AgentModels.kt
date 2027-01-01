@@ -123,6 +123,7 @@ data class LocalModelConfig(
     val threads: Int = 4,
     val ggufFileUri: String = "",
     val status: String = "Pendiente de archivo .gguf (modo API activo)",
+    val imageEngine: String = "gemini_imagen",
 )
 
 sealed interface EditorSaveState {

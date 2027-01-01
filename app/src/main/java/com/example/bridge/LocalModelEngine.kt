@@ -53,6 +53,7 @@ class LocalModelEngine(private val workspaceRepository: WorkspaceRepository) {
                 threads = json.optInt("threads", 4),
                 ggufFileUri = json.optString("gguf_file_uri", ""),
                 status = json.optString("status", "Sin modelo descargado (API Gemini activa)"),
+                imageEngine = json.optString("image_engine", "gemini_imagen"),
             )
         }.getOrElse { LocalModelConfig() }
     }
@@ -67,11 +68,19 @@ class LocalModelEngine(private val workspaceRepository: WorkspaceRepository) {
             .put("threads", config.threads)
             .put("gguf_file_uri", config.ggufFileUri)
             .put("status", config.status)
+            .put("image_engine", config.imageEngine)
             .put(
                 "notas",
                 "Motor nativo llama.cpp integrado. Puedes descargar un .gguf desde Motor de IA o pedirle al agente en el Chat que lo descargue e instale."
             )
         workspaceRepository.saveFile(configPath, json.toString(2))
+    }
+
+    suspend fun setImageEngine(imageEngine: String): LocalModelConfig {
+        val current = loadConfig()
+        val updated = current.copy(imageEngine = imageEngine)
+        saveConfig(updated)
+        return updated
     }
 
     suspend fun loadGguf(absolutePath: String, contextSize: Int = 2048, threads: Int = 4): Result<String> =

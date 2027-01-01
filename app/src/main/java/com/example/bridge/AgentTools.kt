@@ -2,8 +2,10 @@ package com.example.bridge
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -344,6 +346,59 @@ class AgentTools {
             val foundUrl = candidateUrl ?: error("No encontré una imagen en la web para \"$cleanTerms\".")
             val file = descargarImagenUrl(foundUrl, destFile).getOrThrow()
             file to foundUrl
+        }
+    }
+
+    /** Generates an image via Hugging Face Serverless Inference API (SDXL / FLUX.1 Schnell). */
+    suspend fun generarImagenHuggingFace(
+        promptText: String,
+        modelId: String,
+        hfToken: String,
+        destFile: java.io.File,
+    ): Result<java.io.File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanPrompt = promptText.trim()
+            require(cleanPrompt.isNotBlank()) { "El prompt de imagen está vacío." }
+            destFile.parentFile?.mkdirs()
+
+            val payload = JSONObject().put("inputs", cleanPrompt).toString()
+            val reqBuilder = Request.Builder()
+                .url("https://router.huggingface.co/hf-inference/models/$modelId")
+                .header("User-Agent", "AgenteAndroid/1.0")
+                .header("Accept", "image/png")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+
+            if (hfToken.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer ${hfToken.trim()}")
+            }
+
+            val inferenceClient = httpClient.newBuilder()
+                .readTimeout(90, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+
+            inferenceClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                if (!resp.isSuccessful) {
+                    val rawBody = bytes.decodeToString().trim()
+                    val apiErr = runCatching { JSONObject(rawBody).optString("error") }.getOrDefault("").ifBlank { rawBody.take(180) }
+                    when (resp.code) {
+                        401, 403 -> error(
+                            "Hugging Face requiere tu token gratuito (hf_...) con permiso Inference en Motor de IA." +
+                                if (apiErr.isNotBlank()) " ($apiErr)" else ""
+                        )
+                        503 -> error("El modelo en Hugging Face está iniciándose (503). Intenta de nuevo en unos segundos.")
+                        else -> error("HTTP ${resp.code} en Hugging Face" + if (apiErr.isNotBlank()) ": $apiErr" else "")
+                    }
+                }
+                require(bytes.isNotEmpty()) { "Hugging Face devolvió una respuesta vacía." }
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: error("El servidor no devolvió una imagen válida.")
+                java.io.FileOutputStream(destFile).use { fos ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
+                }
+            }
+            destFile
         }
     }
 

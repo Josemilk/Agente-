@@ -434,4 +434,14 @@ class WorkspaceRepository(private val context: Context) {
         require(!normalized.contains("..")) { "Ruta no permitida" }
         return normalized
     }
+
+    fun readHfToken(): String {
+        val prefs = context.getSharedPreferences("agente_secure_prefs", Context.MODE_PRIVATE)
+        return prefs.getString("hf_token", "").orEmpty()
+    }
+
+    fun saveHfToken(token: String) {
+        val prefs = context.getSharedPreferences("agente_secure_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString("hf_token", token.trim()).apply()
+    }
 }
