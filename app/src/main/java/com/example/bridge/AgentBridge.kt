@@ -529,23 +529,56 @@ class AgentBridge(
                 return
             }
 
-            // Mi IA local (offline memory learner) — default path, no Gemini / no internet
+            // Mi IA local: reason → memory/seed → answer; tools only with user approval
             if (localCfg.engine == "mi_ia") {
-                emitActivity(PipelineStage.HERRAMIENTAS, "Mi IA local · memoria", LiveStatusLevel.THINKING)
-                onLiveChange(PipelineStage.HERRAMIENTAS, "Pensando con Mi IA…", LiveStatusLevel.THINKING)
-                val reply = babyBrain.reply(userText)
-                dao.insertMessage(
-                    MessageEntity(
-                        sender = MessageSender.AGENT.name,
-                        text = reply,
-                        timestampMs = System.currentTimeMillis(),
-                        toolBadge = "mi_ia",
-                    )
-                )
-                workspace.appendHistorialJson("model", reply)
-                onLiveChange(PipelineStage.IDLE, "Mi IA · offline", LiveStatusLevel.OK)
-                emitActivity(PipelineStage.IDLE, "Mi IA respondió", LiveStatusLevel.OK)
-                return
+                emitActivity(PipelineStage.PLANIFICADOR, "Mi IA razonando…", LiveStatusLevel.THINKING)
+                onLiveChange(PipelineStage.PLANIFICADOR, "Razonando…", LiveStatusLevel.THINKING)
+                val result = babyBrain.replyDetailed(userText)
+                if (result.reasoningNote.isNotBlank()) {
+                    emitActivity(PipelineStage.PLANIFICADOR, result.reasoningNote.take(120), LiveStatusLevel.THINKING)
+                }
+                when (result.intent) {
+                    "WEB_SEARCH" -> {
+                        val q = result.toolQuery ?: userText
+                        insertApprovalRequest(
+                            kind = ApprovalKind.RUN_TASK,
+                            toolName = "Búsqueda web",
+                            description = "Buscar en internet: "$q"",
+                            originalPrompt = userText,
+                            question = result.reply,
+                            payload = "WEB_SEARCH|$q",
+                            onLiveChange = onLiveChange,
+                        )
+                        return
+                    }
+                    "READ_URL" -> {
+                        val url = result.toolQuery ?: userText
+                        insertApprovalRequest(
+                            kind = ApprovalKind.RUN_TASK,
+                            toolName = "Leer página web",
+                            description = "Leer $url",
+                            originalPrompt = userText,
+                            question = result.reply,
+                            payload = "READ_URL|$url",
+                            onLiveChange = onLiveChange,
+                        )
+                        return
+                    }
+                    else -> {
+                        dao.insertMessage(
+                            MessageEntity(
+                                sender = MessageSender.AGENT.name,
+                                text = result.reply,
+                                timestampMs = System.currentTimeMillis(),
+                                toolBadge = "mi_ia · razonamiento",
+                            )
+                        )
+                        workspace.appendHistorialJson("model", result.reply)
+                        onLiveChange(PipelineStage.IDLE, "Mi IA · offline", LiveStatusLevel.OK)
+                        emitActivity(PipelineStage.IDLE, "Mi IA respondió", LiveStatusLevel.OK)
+                        return
+                    }
+                }
             }
 
             // If user activated local llama.cpp GGUF mode, run real on-device inference directly

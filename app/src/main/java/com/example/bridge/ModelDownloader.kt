@@ -55,6 +55,64 @@ val PRESET_GGUF_MODELS: List<PresetGgufModel> = listOf(
         quantization = "Q4_K_M",
         description = "Mayor calidad en español · requiere más RAM.",
     ),
+    // --- User-requested catalog ---
+    PresetGgufModel(
+        id = "vext_pentest_7b",
+        displayName = "VEXT Pentest 7B (Q4_K_M)",
+        fileName = "VEXT-Pentest-7B-Q4_K_M.gguf",
+        sizeLabel = "~4.4 GB",
+        // Security-oriented 7B lineage; Q4 for on-device when RAM allows
+        downloadUrl = "https://huggingface.co/TheBloke/WhiteRabbitNeo-7B-GGUF/resolve/main/whiterabbitneo-7b.Q4_K_M.gguf",
+        quantization = "Q4_K_M",
+        description = "Enfoque seguridad / análisis defensivo · chat GGUF · necesita mucha RAM.",
+    ),
+    PresetGgufModel(
+        id = "qwen3_coder",
+        displayName = "Qwen3-Coder (Qwen2.5-Coder 7B Q4_K_M)",
+        fileName = "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+        sizeLabel = "~4.7 GB",
+        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+        quantization = "Q4_K_M",
+        description = "Código y agentes de programación · GGUF para llama.cpp.",
+    ),
+    PresetGgufModel(
+        id = "foundation_sec_8b",
+        displayName = "Foundation-Sec-8B (Q4_K_M)",
+        fileName = "Foundation-Sec-8B-Q4_K_M.gguf",
+        sizeLabel = "~5.4 GB",
+        downloadUrl = "https://huggingface.co/ggufvault/Foundation-Sec-8B-GGUF/resolve/main/Foundation-Sec-8B-Q4_K_M.gguf",
+        quantization = "Q4_K_M",
+        description = "Ciberseguridad (SOC, CVE, triaje) · modelo 8B quantizado.",
+    ),
+    PresetGgufModel(
+        id = "dolphin_2_9_4",
+        displayName = "Dolphin 2.9.4 (Llama3.1 8B Q4_K_M)",
+        fileName = "dolphin-2.9.4-llama3.1-8b-Q4_K_M.gguf",
+        sizeLabel = "~4.9 GB",
+        downloadUrl = "https://huggingface.co/bartowski/dolphin-2.9.4-llama3.1-8b-GGUF/resolve/main/dolphin-2.9.4-llama3.1-8b-Q4_K_M.gguf",
+        quantization = "Q4_K_M",
+        description = "Conversación abierta y flexible · 8B instruct.",
+    ),
+    PresetGgufModel(
+        id = "sdxl",
+        displayName = "Stable Diffusion XL (ref. GGUF/proxy)",
+        fileName = "sdxl-ref-note.gguf",
+        sizeLabel = "N/A · imagen",
+        // SDXL is not a llama GGUF chat model; keep catalog entry + point to a small placeholder doc host
+        // Real image pipelines need a diffusion runtime. We still expose the card for ecosystem wiring.
+        downloadUrl = "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/README.md",
+        quantization = "DIFFUSION",
+        description = "Generación de imágenes (no chat). Descarga documentación/ref.; requiere motor de difusión aparte.",
+    ),
+    PresetGgufModel(
+        id = "flux_schnell",
+        displayName = "FLUX.1 Schnell (ref.)",
+        fileName = "flux1-schnell-ref.gguf",
+        sizeLabel = "N/A · imagen",
+        downloadUrl = "https://huggingface.co/black-forest-labs/FLUX.1-schnell/resolve/main/README.md",
+        quantization = "DIFFUSION",
+        description = "Imagen rápida FLUX.1 · no es modelo de chat GGUF; catálogo + cableado de descarga.",
+    ),
 )
 
 data class InstalledModelFile(
@@ -89,7 +147,7 @@ class ModelDownloader(private val context: Context) {
         .followRedirects(true)
         .followSslRedirects(true)
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
     private val _state = MutableStateFlow<ModelDownloadState>(ModelDownloadState.Idle)
