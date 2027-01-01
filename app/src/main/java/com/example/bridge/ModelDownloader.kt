@@ -55,6 +55,15 @@ val PRESET_GGUF_MODELS: List<PresetGgufModel> = listOf(
         quantization = "Q4_K_M",
         description = "Mayor calidad en español · requiere más RAM.",
     ),
+    PresetGgufModel(
+        id = "qwen3_coder_30b",
+        displayName = "Qwen3-Coder 30B-A3B (Q4_K_M) · cerebro Mi IA",
+        fileName = "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+        sizeLabel = "~18–20 GB",
+        downloadUrl = "https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/resolve/main/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+        quantization = "Q4_K_M",
+        description = "LLM grande (MoE ~3B activos) para razonamiento avanzado de Mi IA. Requiere mucha RAM/almacenamiento.",
+    ),
     // --- User-requested catalog ---
     PresetGgufModel(
         id = "vext_pentest_7b",

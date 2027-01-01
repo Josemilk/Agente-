@@ -123,6 +123,7 @@ fun ChatScreen(
     onQuickPrompt: (String) -> Unit,
     onAttachDocument: (android.net.Uri) -> Unit,
     onClearAttachment: () -> Unit,
+    onSaveImageToGallery: (String) -> Unit = {},
     onApprove: (Long, ToolApprovalData) -> Unit,
     onReject: (Long, ToolApprovalData) -> Unit,
     onShareImage: (String) -> Unit = {},
@@ -484,6 +485,9 @@ private fun ChatBubble(
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp)),
                         )
+                        TextButton(onClick = { onSaveImageToGallery(imgPath) }) {
+                            Text("Descargar a galería", color = InkPrimary)
+                        }
                         Spacer(Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = { onShareImage(imgPath) },

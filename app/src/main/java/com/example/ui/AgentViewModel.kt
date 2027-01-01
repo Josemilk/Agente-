@@ -9,6 +9,7 @@ import com.example.bridge.AgentBridge
 import com.example.bridge.AgentTools
 import com.example.bridge.AiBrain
 import com.example.bridge.BabyBrainEngine
+import com.example.bridge.ImageGenerationService
 import com.example.bridge.AndroidProjectBuilder
 import com.example.bridge.ApkCloudCompiler
 import com.example.bridge.CloudCompilerConfig
@@ -101,6 +102,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val brain = AiBrain()
     private val localEngine = LocalModelEngine(workspace)
     private val babyBrain = BabyBrainEngine(application)
+    private val imageGen = ImageGenerationService(application)
     private val downloader = ModelDownloader(application)
     private val personalBrainTrainer = PersonalBrainTrainer(application)
     private val personalBrainDir = application.filesDir.resolve("personal_brain")
@@ -109,7 +111,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val projectBuilder = AndroidProjectBuilder(application, workspace, brain)
     private val cloudCompiler = ApkCloudCompiler(application)
     private val bridge = AgentBridge(
-        dao, workspace, tools, brain, localEngine, babyBrain, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer
+        dao, workspace, tools, brain, localEngine, babyBrain, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer, imageGen
     )
 
     val downloadState: StateFlow<ModelDownloadState> = downloader.state
@@ -1056,11 +1058,35 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveChatImageToGallery(imagePath: String) {
+        viewModelScope.launch {
+            val file = java.io.File(imagePath)
+            if (!file.exists()) {
+                bridge.emitActivity(PipelineStage.IDLE, "No encontré el archivo de imagen", LiveStatusLevel.ERROR)
+                return@launch
+            }
+            imageGen.saveToGallery(file).fold(
+                onSuccess = {
+                    bridge.emitActivity(PipelineStage.IDLE, "Imagen guardada en Galería (Pictures/Agente)", LiveStatusLevel.OK)
+                },
+                onFailure = { e ->
+                    bridge.emitActivity(PipelineStage.IDLE, "No pude guardar: ${e.localizedMessage}", LiveStatusLevel.ERROR)
+                },
+            )
+        }
+    }
+
     fun clearChat() {
         viewModelScope.launch {
+            // ONLY wipe the visible chat + historial transcript.
+            // NEVER touch: memoria.json (Mi IA), Room memories, personal_learning, skills, policy.
             dao.clearMessages()
             workspace.clearHistorialJson()
-            bridge.emitActivity(PipelineStage.IDLE, "Chat e historial.json reiniciados", LiveStatusLevel.IDLE)
+            bridge.emitActivity(
+                PipelineStage.IDLE,
+                "Chat vaciado · aprendizaje y memoria de Mi IA intactos",
+                LiveStatusLevel.OK,
+            )
         }
     }
 

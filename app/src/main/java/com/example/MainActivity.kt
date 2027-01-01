@@ -152,6 +152,7 @@ private fun AgenteApp(vm: AgentViewModel = viewModel()) {
                         onQuickPrompt = { vm.sendMessage(it) },
                         onAttachDocument = vm::attachDocument,
                         onClearAttachment = vm::clearAttachment,
+                        onSaveImageToGallery = vm::saveChatImageToGallery,
                         onApprove = vm::approveAction,
                         onReject = vm::rejectAction,
                         onShareImage = vm::shareGeneratedImage,

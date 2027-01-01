@@ -23,6 +23,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import java.io.File
 
 private const val TAG = "AgentBridge"
 
@@ -39,6 +40,7 @@ class AgentBridge(
     val projectBuilder: AndroidProjectBuilder? = null,
     val cloudCompiler: ApkCloudCompiler? = null,
     val personalBrainTrainer: PersonalBrainTrainer? = null,
+    val imageGen: ImageGenerationService? = null,
 ) {
 
 
@@ -529,10 +531,26 @@ class AgentBridge(
                 return
             }
 
-            // Mi IA local: reason → memory/seed → answer; tools only with user approval
+                        // Mi IA local: reason + optional companion LLM (30B/GGUF) + tools with approval
             if (localCfg.engine == "mi_ia") {
                 emitActivity(PipelineStage.PLANIFICADOR, "Mi IA razonando…", LiveStatusLevel.THINKING)
                 onLiveChange(PipelineStage.PLANIFICADOR, "Razonando…", LiveStatusLevel.THINKING)
+
+                // Image requests from Mi IA → FLUX/SDXL path (no Gemini)
+                val imgProposalEarly = detectImageGenerationOrder(userText, lower, recentChatRows)
+                if (imgProposalEarly != null) {
+                    insertApprovalRequest(
+                        kind = ApprovalKind.GENERATE_IMAGE,
+                        toolName = imgProposalEarly.targetLabel,
+                        description = imgProposalEarly.explanation,
+                        originalPrompt = userText,
+                        question = imgProposalEarly.question,
+                        payload = imgProposalEarly.payload,
+                        onLiveChange = onLiveChange,
+                    )
+                    return
+                }
+
                 val result = babyBrain.replyDetailed(userText)
                 if (result.reasoningNote.isNotBlank()) {
                     emitActivity(PipelineStage.PLANIFICADOR, result.reasoningNote.take(120), LiveStatusLevel.THINKING)
@@ -543,7 +561,7 @@ class AgentBridge(
                         insertApprovalRequest(
                             kind = ApprovalKind.RUN_TASK,
                             toolName = "Búsqueda web",
-                            description = "Buscar en internet: "$q"",
+                            description = "Buscar en internet: \"$q\"",
                             originalPrompt = userText,
                             question = result.reply,
                             payload = "WEB_SEARCH|$q",
@@ -565,6 +583,43 @@ class AgentBridge(
                         return
                     }
                     else -> {
+                        // Prefer companion GGUF (e.g. 30B MoE) when installed & path known
+                        val companion = resolveCompanionLlm(localCfg)
+                        if (companion != null) {
+                            emitActivity(PipelineStage.HERRAMIENTAS, "Mi IA + LLM ${companion.first}", LiveStatusLevel.THINKING)
+                            if (!localEngine.isModelLoaded || localEngine.activeLoadedFileName != File(companion.second).name) {
+                                localEngine.loadGguf(companion.second, localCfg.contextLength.coerceAtLeast(2048), localCfg.threads)
+                                    .onFailure { err ->
+                                        Log.w(TAG, "Companion LLM load failed: ${err.message}")
+                                    }
+                            }
+                            if (localEngine.isModelLoaded) {
+                                val memCount = runCatching { babyBrain.memoryCount() }.getOrDefault(0)
+                                val system = buildString {
+                                    appendLine("Eres Mi IA, el asistente personal del usuario en su teléfono Android.")
+                                    appendLine("Razonas paso a paso, respondes en español claro y útil.")
+                                    appendLine("Tienes $memCount hechos en memoria local que el usuario te enseñó; respétalos.")
+                                    appendLine("Si no sabes algo factual reciente, dilo y sugiere buscar en internet.")
+                                    appendLine("No inventes haber ejecutado herramientas si no las usaste.")
+                                }
+                                val res = localEngine.generateLocalReply(userText, system, recentHistory)
+                                res.onSuccess { out ->
+                                    val text = out.text.ifBlank { result.reply }
+                                    dao.insertMessage(
+                                        MessageEntity(
+                                            sender = MessageSender.AGENT.name,
+                                            text = text,
+                                            timestampMs = System.currentTimeMillis(),
+                                            toolBadge = "mi_ia · ${companion.first}",
+                                        )
+                                    )
+                                    workspace.appendHistorialJson("model", text)
+                                    onLiveChange(PipelineStage.IDLE, "Mi IA + LLM", LiveStatusLevel.OK)
+                                    emitActivity(PipelineStage.IDLE, "Respuesta LLM", LiveStatusLevel.OK)
+                                    return
+                                }
+                            }
+                        }
                         dao.insertMessage(
                             MessageEntity(
                                 sender = MessageSender.AGENT.name,
@@ -581,7 +636,7 @@ class AgentBridge(
                 }
             }
 
-            // If user activated local llama.cpp GGUF mode, run real on-device inference directly
+// If user activated local llama.cpp GGUF mode, run real on-device inference directly
             if (localCfg.engine == "local_gguf" && localCfg.ggufFileUri.isNotBlank()) {
                 if (!localEngine.isModelLoaded) {
                     localEngine.loadGguf(localCfg.ggufFileUri, localCfg.contextLength, localCfg.threads)
@@ -1602,9 +1657,9 @@ class AgentBridge(
         val cleanPrompt = promptForImage.trim().ifBlank { userText.trim() }
         return ActionProposal(
             targetLabel = "Generar imagen",
-            explanation = "Generar imagen con Gemini: \"$cleanPrompt\"",
+            explanation = "Generar imagen (FLUX/SDXL): \"$cleanPrompt\"",
             question = "Voy a generar la imagen para **\"${cleanPrompt.take(140)}\"** y devolvértela aquí en el chat. ¿Me autorizas?",
-            payload = "AI|$cleanPrompt",
+            payload = "FLUX|$cleanPrompt",
         )
     }
 
@@ -1903,26 +1958,51 @@ class AgentBridge(
                     workspace.appendHistorialJson("model", caption)
                 }
 
-                else -> {
-                    onLiveChange(PipelineStage.TALLER, "Generando imagen…", LiveStatusLevel.WORKSHOP)
-                    emitActivity(PipelineStage.TALLER, "Generando imagen con Gemini: ${arg.take(60)}", LiveStatusLevel.WORKSHOP)
-                    val bitmap = brain.generateImage(arg)
-                    kotlinx.coroutines.withContext(Dispatchers.IO) {
-                        java.io.FileOutputStream(outFile).use { fos ->
-                            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
-                        }
+                "FLUX", "SDXL", "AI" -> {
+                    val engine = when (mode.uppercase()) {
+                        "SDXL" -> ImageGenerationService.Engine.SDXL
+                        else -> ImageGenerationService.Engine.FLUX
                     }
-                    val caption = "Imagen generada para: **${arg.take(140)}**"
+                    val gen = imageGen ?: error("Servicio de imágenes no disponible")
+                    onLiveChange(PipelineStage.TALLER, "Generando imagen ($mode)…", LiveStatusLevel.WORKSHOP)
+                    emitActivity(PipelineStage.TALLER, "Generando con $mode: ${arg.take(60)}", LiveStatusLevel.WORKSHOP)
+                    val result = gen.generate(arg, outFile.parentFile ?: outFile, engine).getOrThrow()
+                    // Prefer generated file path
+                    val finalFile = result.file
+                    if (finalFile.absolutePath != outFile.absolutePath && outFile.exists()) {
+                        outFile.delete()
+                    }
+                    val gallery = gen.saveToGallery(finalFile).getOrNull()
+                    val caption = buildString {
+                        append("Imagen generada (**${result.engineUsed}**) para: **${arg.take(140)}**")
+                        if (gallery != null) append("\nGuardada también en Galería → Pictures/Agente.")
+                        append("\nToca la imagen o usa «descargar imagen» para volver a copiarla.")
+                    }
                     dao.insertMessage(
                         MessageEntity(
                             sender = MessageSender.AGENT.name,
                             text = caption,
                             timestampMs = System.currentTimeMillis(),
-                            toolBadge = "gemini-nano-banana-2.1",
-                            imagePath = outFile.absolutePath,
+                            toolBadge = result.engineUsed,
+                            imagePath = finalFile.absolutePath,
                         )
                     )
                     workspace.appendHistorialJson("model", caption)
+                }
+                else -> {
+                    // Fallback: treat as FLUX
+                    val gen = imageGen ?: error("Servicio de imágenes no disponible")
+                    onLiveChange(PipelineStage.TALLER, "Generando imagen…", LiveStatusLevel.WORKSHOP)
+                    val result = gen.generate(arg, outFile.parentFile ?: outFile, ImageGenerationService.Engine.FLUX).getOrThrow()
+                    dao.insertMessage(
+                        MessageEntity(
+                            sender = MessageSender.AGENT.name,
+                            text = "Imagen generada (**${result.engineUsed}**) para: **${arg.take(140)}**",
+                            timestampMs = System.currentTimeMillis(),
+                            toolBadge = result.engineUsed,
+                            imagePath = result.file.absolutePath,
+                        )
+                    )
                 }
             }
             emitActivity(PipelineStage.HABILIDADES, "Imagen guardada: ${outFile.name}", LiveStatusLevel.OK)
@@ -1937,9 +2017,9 @@ class AgentBridge(
                     .replace(Regex("(?i)^.*?(?:imagen(?:es)?|fotos?|dibujo|ilustraci[oó]n|logo)\\s*(?:de|sobre|del|de\\s+la|de\\s+un|de\\s+una)?\\s*"), "")
                     .trim()
                     .ifBlank { arg.take(60) }
-                val offerMsg = "No pude generar la imagen con IA porque este modelo en Firebase requiere el plan Blaze ($errMsg).\n\n¿Quieres que busque y descargue una imagen real de **\"$cleanQuery\"** desde internet?"
+                val offerMsg = "No pude generar la imagen ($errMsg).\n\n¿Quieres que busque y descargue una imagen real de **\"$cleanQuery\"** desde internet?"
                 onLiveChange(PipelineStage.APROBACION, "Esperando permiso…", LiveStatusLevel.WEB)
-                emitActivity(PipelineStage.APROBACION, "Gemini imagen requiere Blaze · ofreciendo búsqueda web", LiveStatusLevel.WEB)
+                emitActivity(PipelineStage.APROBACION, "Fallo generación · ofreciendo búsqueda web", LiveStatusLevel.WEB)
                 dao.insertMessage(
                     MessageEntity(
                         sender = MessageSender.AGENT.name,
