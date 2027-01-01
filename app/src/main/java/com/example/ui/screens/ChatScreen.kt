@@ -63,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -220,6 +221,7 @@ fun ChatScreen(
                         onApprove = onApprove,
                         onReject = onReject,
                         onShareImage = onShareImage,
+                        onSaveImageToGallery = onSaveImageToGallery,
                         onOpenWorkshopFolder = onOpenWorkshopFolder,
                     )
                 }
@@ -236,6 +238,7 @@ fun ChatScreen(
                             onApprove = onApprove,
                             onReject = onReject,
                             onShareImage = onShareImage,
+                            onSaveImageToGallery = onSaveImageToGallery,
                             onOpenWorkshopFolder = onOpenWorkshopFolder,
                         )
                     }
@@ -415,6 +418,7 @@ private fun ChatBubble(
     onApprove: (Long, ToolApprovalData) -> Unit,
     onReject: (Long, ToolApprovalData) -> Unit,
     onShareImage: (String) -> Unit,
+    onSaveImageToGallery: (String) -> Unit = {},
     onOpenWorkshopFolder: () -> Unit,
 ) {
     val isUser = message.sender == MessageSender.USER

@@ -71,6 +71,17 @@ class BabyBrainEngine(private val context: Context) {
         put("ayuda", "Dime qué necesitas en una frase. Ejemplos: «explica X», «planifica Y», «busca en internet Z», «aprende: hola => …».")
         put("que hora es", "No tengo reloj del sistema en este modo. Puedes mirar la hora en el teléfono o pedirme que use una herramienta cuando esté disponible.")
         put("como estas", "Operativo. Listo para razonar y ayudarte. ¿Qué tienes entre manos?")
+        put("planifica", "Dime la tarea completa y la divido en pasos cortos, con orden y criterio de hecho.")
+        put("necesito ayuda", "Cuéntame el objetivo y las restricciones. Propongo un plan y el primer paso ejecutable.")
+        put("hazlo", "Indica exactamente qué debo hacer (buscar, generar imagen, plan, código). Si requiere red o sistema, te pediré permiso.")
+        put("explica", "Dime el tema y lo explico en lenguaje claro, con ejemplo práctico.")
+        put("resume", "Pega o describe el texto/tema y te devuelvo un resumen estructurado.")
+        put("traduce", "Escribe el texto y el idioma destino. Lo traduzco con la capa local (para textos largos un GGUF ayuda más).")
+        put("escribe un email", "Dime destinatario, tono y puntos clave; redacto un borrador listo para copiar.")
+        put("debug", "Pega el error o describe el síntoma. Aíslo causa probable y los 3 pasos de verificación.")
+        put("crea una skill", "Describe qué debe hacer la habilidad. Con tu permiso puedo generar código en el taller.")
+        put("genera una imagen", "Describe la escena con detalle. Genero con FLUX/SDXL y te la muestro en el chat.")
+        put("busca en internet", "Dime el tema exacto. Te pediré permiso y te resumiré los resultados.")
 
         // Coding / practical (lightweight)
         put("que es una api", "Una API es un contrato entre programas: un servicio expone operaciones (por HTTP, por ejemplo) y otro las consume. En apps móviles suele usarse para login, datos y notificaciones.")
@@ -198,46 +209,62 @@ class BabyBrainEngine(private val context: Context) {
     }
 
     private fun craftNaturalAnswer(raw: String, memoria: JSONObject, memHit: String?, intent: String): String {
-        val hit = memHit
-        if (hit != null) {
-            // Don't always dump raw memory; frame it
-            return when (intent) {
-                "GREETING" -> hit
-                else -> {
-                    if (conversationTurns < 2) hit
-                    else hit
-                }
-            }
-        }
+        if (memHit != null) return memHit
 
-        // Generic reasoning answers when no memory
         val lower = limpiar(raw)
-        return when {
-            lower.contains("por que") || lower.contains("porque") || lower.contains("por qué") ->
-                "Voy a razonarlo en partes. 1) Qué me estás preguntando. 2) Qué datos tengo en memoria local. 3) Qué me falta. " +
-                    "Con lo que sé ahora: aún no tengo una respuesta guardada para eso. " +
-                    "Puedes enseñármela con: aprende: $raw => tu explicación. " +
-                    "O pedirme: busca en internet ${raw.take(80)} — y con tu permiso consulto la red."
+        val plan = buildTaskPlan(raw, lower)
 
-            lower.startsWith("como ") || lower.startsWith("cómo ") ->
-                "Para «$raw» el enfoque práctico es: definir el objetivo, listar pasos cortos y validar el resultado. " +
-                    "Si me das más contexto (qué app, qué error, qué objetivo), te armo un plan concreto. " +
-                    "Si es algo que cambia con el tiempo, mejor «busca en internet …» con tu permiso."
+        return when {
+            lower.contains("por que") || lower.contains("porque") || lower.contains("por que") ->
+                "Voy a razonarlo en partes.\n$plan\n" +
+                    "Si quieres una respuesta más profunda con un LLM grande, descarga un GGUF (p. ej. Qwen3-Coder 30B) en Motor de IA. " +
+                    "También puedes enseñarme la respuesta con: aprende: $raw => …"
+
+            lower.startsWith("como ") || lower.startsWith("cómo ") || lower.contains("pasos") || lower.contains("planifica") ->
+                "Plan práctico:\n$plan\n" +
+                    "Si me das más contexto (app, error, objetivo), afino los pasos. Para datos que cambian en el tiempo: «busca en internet …»."
 
             lower.startsWith("que es ") || lower.startsWith("qué es ") ->
-                "No tengo aún una definición guardada para eso en mi memoria local. " +
-                    "Enséñame la definición que quieres que use, o autoriza una búsqueda en internet."
+                "Definición (capa local):\n$plan\n" +
+                    "Si prefieres la definición exacta que tú uses, enséñamela y la guardo."
 
-            lower.contains("codigo") || lower.contains("código") || lower.contains("programa") ->
-                "Puedo ayudarte a plantear el enfoque y los pasos del código. " +
-                    "Describe qué debe hacer la función o la pantalla y te propongo una solución clara. " +
-                    "Si activas un modelo GGUF de código (por ejemplo Qwen3-Coder) en Motor de IA, la generación será mucho más potente."
+            lower.contains("codigo") || lower.contains("código") || lower.contains("programa") || lower.contains("kotlin") || lower.contains("python") ->
+                "Enfoque de programación:\n$plan\n" +
+                    "Describe la función o pantalla y te propongo estructura. Con un GGUF de código instalado, la generación será más completa."
+
+            lower.contains("imagen") || lower.contains("dibuja") || lower.contains("genera una foto") ->
+                "Puedo generar o buscar imágenes desde el chat (FLUX/SDXL o web). " +
+                    "Dime el motivo visual concreto, por ejemplo: «genera una imagen de un robot en Dallas»."
+
+            lower.contains("tarea") || lower.contains("haz ") || lower.contains("necesito") || lower.contains("ayúdame") || lower.contains("ayudame") ->
+                "Entendido. Descompongo la petición:\n$plan\n" +
+                    "Confirma el primer paso o añade restricciones (tiempo, herramientas, formato)."
 
             else ->
-                "Entendí tu mensaje. Razonando con lo que tengo offline: todavía no tengo una respuesta entrenada específica para eso. " +
-                    "Opciones: 1) Enséñame qué debo responder. 2) Dime «busca en internet …» y te pediré permiso para consultar. 3) Reformula con más detalle."
+                "Razonamiento local:\n$plan\n" +
+                    "Opciones: 1) Afina la petición. 2) Enséñame la respuesta ideal. 3) «busca en internet …» con tu permiso."
         }
     }
+
+    /** Generic offline task decomposition so Mi IA is not empty without GGUF. */
+    private fun buildTaskPlan(raw: String, lower: String): String {
+        val goal = raw.trim().take(200)
+        return buildString {
+            appendLine("1. Objetivo: entender «$goal».")
+            appendLine("2. Datos: uso conocimiento precargado + tu memoria local (no invento hechos frescos de internet).")
+            appendLine("3. Acción: responder, planear pasos, o pedir permiso para herramientas (web, imagen, código).")
+            appendLine("4. Cierre: resultado claro o siguiente pregunta concreta.")
+            when {
+                lower.contains("android") || lower.contains("apk") || lower.contains("app") ->
+                    appendLine("5. Contexto app: separa UI, datos, red y permisos; valida en dispositivo real.")
+                lower.contains("seguridad") || lower.contains("pentest") || lower.contains("vulnerabilidad") ->
+                    appendLine("5. Seguridad: solo análisis defensivo y con autorización; no exploits ofensivos.")
+                lower.contains("negocio") || lower.contains("dinero") || lower.contains("venta") ->
+                    appendLine("5. Negocio: define métrica, oferta, canal y prueba pequeña antes de escalar.")
+            }
+        }.trim()
+    }
+
 
     suspend fun aprender(pregunta: String, respuesta: String) {
         val memoria = cargar()

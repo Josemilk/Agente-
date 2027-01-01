@@ -2040,6 +2040,42 @@ class AgentBridge(
         }
     }
 
+
+    /**
+     * Prefer a large GGUF installed on device as Mi IA companion brain.
+     * Returns (displayName, absolutePath) or null.
+     */
+    private fun resolveCompanionLlm(localCfg: com.example.data.LocalModelConfig): Pair<String, String>? {
+        val preferredNames = listOf(
+            "Qwen3-Coder-30B",
+            "Qwen3-Coder-30B-A3B",
+            "qwen3-coder-30b",
+            "30B-A3B",
+            "Foundation-Sec-8B",
+            "dolphin-2.9.4",
+            "Qwen2.5-Coder-7B",
+            "qwen2.5-coder-7b",
+            "Qwen2.5-1.5B",
+            "Qwen3-0.6B",
+        )
+        val dir = downloader?.modelsDir ?: return null
+        if (!dir.isDirectory) return null
+        val files = dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".gguf", true) && it.length() > 1_000_000L }
+            ?.sortedByDescending { it.length() }
+            ?: return null
+        if (localCfg.ggufFileUri.isNotBlank()) {
+            val f = File(localCfg.ggufFileUri)
+            if (f.exists() && f.length() > 1_000_000L) return localCfg.targetModel to f.absolutePath
+        }
+        for (pref in preferredNames) {
+            val hit = files.firstOrNull { it.name.contains(pref, ignoreCase = true) }
+            if (hit != null) return hit.name to hit.absolutePath
+        }
+        val biggest = files.firstOrNull() ?: return null
+        return biggest.name to biggest.absolutePath
+    }
+
     private suspend fun saveErrorReply(
         message: String,
         onLiveChange: (PipelineStage, String, LiveStatusLevel) -> Unit,
