@@ -109,8 +109,7 @@ fun ModelSettingsSheet(
     var trainerEndpoint by remember(trainerSettings.endpoint) { mutableStateOf(trainerSettings.endpoint) }
     var baseModelId by remember(trainerSettings.baseModelId) { mutableStateOf(trainerSettings.baseModelId) }
     var trainerToken by remember { mutableStateOf("") }
-    val isApiActive = localConfig.engine == "api_gemini"
-    val isMiIaActive = localConfig.engine == "mi_ia"
+        val isMiIaActive = localConfig.engine == "mi_ia"
     val isGgufActive = localConfig.engine == "local_gguf"
     val isDownloading = downloadState is ModelDownloadState.Downloading
 
@@ -270,7 +269,7 @@ fun ModelSettingsSheet(
                             color = InkPrimary,
                         )
                         Text(
-                            text = "Sin internet. Aprende de lo que le enseñas y guarda en memoria.json",
+                            text = "Motor por defecto: razona offline, memoria propia, herramientas del ecosistema (web, código, imágenes) sin nube.",
                             style = MaterialTheme.typography.bodySmall,
                             color = InkSecondary,
                         )
@@ -281,41 +280,6 @@ fun ModelSettingsSheet(
                 }
             }
 
-            // Optional Cloud API card (requires Firebase / Gemini — not required for Mi IA)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(if (isApiActive) FolderGreenTint else SurfaceSoft)
-                    .border(
-                        width = if (isApiActive) 1.5.dp else 1.dp,
-                        color = if (isApiActive) ObsidianBlack else SurfaceBorder,
-                        shape = RoundedCornerShape(18.dp),
-                    )
-                    .clickable(onClick = onSwitchToApi)
-                    .padding(14.dp)
-                    .testTag("engine_api_card"),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Cloud, contentDescription = null, tint = ObsidianBlack)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "API en la nube · Gemini (opcional)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = InkPrimary,
-                        )
-                        Text(
-                            text = "Solo si tienes Firebase configurado. No es necesario para Mi IA.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkSecondary,
-                        )
-                    }
-                    if (isApiActive) {
-                        Box(modifier = Modifier.size(10.dp).background(LiveGreen, CircleShape))
-                    }
-                }
-            }
 
             // Active download progress banner
             when (downloadState) {

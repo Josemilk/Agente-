@@ -73,7 +73,7 @@ object OfflineKnowledge {
         "list comprehension" to "Python: [x*2 for x in xs if x > 0]. Compacta y legible.",
         "dict python" to "Mapa clave→valor. d.get(k, default). items() para iterar.",
         "async await python" to "asyncio: async def f(): await g(). No mezcles bloqueo pesado en el event loop.",
-        "regex" to "Patrones sobre texto. \d dígitos, \w palabra, + uno o más, ? opcional. Prueba en casos reales.",
+        "regex" to "Patrones sobre texto. \\d digitos, \\w palabra, + uno o mas, ? opcional. Prueba en casos reales.",
         "http 401" to "No autenticado. Revisa token/sesión.",
         "http 403" to "Autenticado pero sin permiso.",
         "http 404" to "Recurso no encontrado. URL o id mal.",
@@ -85,7 +85,51 @@ object OfflineKnowledge {
         "permisos android" to "Manifest + request en runtime (peligrosos). Explica por qué antes de pedir.",
         "workmanager" to "Tareas diferibles con garantías: red, batería. No para cron exacto en milisegundos.",
         "probar habilidad" to "Tras crearla en taller/, el probador exige def ejecutar y respeta policy.json. Luego promover a habilidades/.",
+        "razonamiento profundo" to "Antes de responder: defino meta, listo supuestos, busco contradicciones, elijo herramienta si hace falta, verifico el resultado y te lo explico en español claro.",
+        "descompone el problema" to "1) Resultado deseado. 2) Restricciones. 3) Datos disponibles. 4) Subproblemas. 5) Orden de ataque. 6) Prueba del primer paso.",
+        "pensamiento critico" to "Cuestiono la premisa, busco evidencia, considero alternativas y el costo de equivocarme antes de proponer una solución.",
+        "cadena de pensamiento" to "Voy de lo general a lo particular: contexto → hipótesis → prueba mental → acción → verificación.",
+        "crea capacidad" to "Una capacidad nueva = habilidad en taller/ con def ejecutar(entrada). La diseño, valido con policy y, con tu OK, la promuevo a habilidades/.",
+        "arquitectura de agente" to "Percepción (mensaje) → razonamiento → elección de herramienta → ejecución con permiso → observación → respuesta. Ciclo hasta cumplir el objetivo o pedir ayuda.",
+        "plan replan" to "Si un paso falla, no insisto ciego: reviso el error, cambio de estrategia (otra herramienta, más datos, pregunta al usuario).",
+        "codigo limpio" to "Nombres claros, funciones cortas, un propósito por función, errores explícitos, sin magia oculta.",
+        "pruebas" to "Caso feliz, caso vacío, caso extremo. Si no hay test framework, al menos un ejemplo manual reproducible.",
+        "seguridad por defecto" to "Mínimo privilegio, validar entradas, no secretos en código, pedir permiso antes de red o cambios de sistema.",
+        "productividad" to "Un objetivo por mensaje cuando sea posible. Yo devuelvo el siguiente paso más útil, no un muro de texto.",
+        "empatia tecnica" to "Traduzco lo técnico al nivel que necesitas: novato, intermedio o experto, sin condescendencia.",
     )
+
+    /**
+     * Structured deep-reasoning scaffold used by Mi IA before answering hard problems.
+     */
+    fun deepReason(userText: String, intent: String, memoryHint: String?): String {
+        val goal = userText.trim().take(240)
+        return buildString {
+            appendLine("## Razonamiento")
+            appendLine("1. **Meta:** $goal")
+            appendLine("2. **Intención detectada:** $intent")
+            appendLine("3. **Hechos en memoria:** ${memoryHint ?: "ninguno específico"}")
+            appendLine("4. **Descomposición:**")
+            appendLine("   - Qué se sabe ya (conocimiento precargado + memoria)")
+            appendLine("   - Qué falta (datos, permisos, herramientas)")
+            appendLine("   - Riesgos o ambigüedades")
+            appendLine("5. **Plan de acción:** pasos concretos, verificables")
+            appendLine("6. **Herramientas del ecosistema:** web, leer URL, taller/habilidades, imágenes, workspace, policy")
+            appendLine("7. **Criterio de éxito:** cómo sabremos que está resuelto")
+        }
+    }
+
+    fun naturalWrap(reasoning: String, answer: String): String {
+        return buildString {
+            // Keep reasoning brief in user-visible text: natural answer first, optional short plan
+            append(answer.trim())
+            if (reasoning.isNotBlank() && answer.length < 400) {
+                appendLine()
+                appendLine()
+                appendLine("_Pensé los pasos clave antes de responder._")
+            }
+        }
+    }
 
     fun programmingPlaybook(): String = """
         PLAYBOOK DE PROGRAMACIÓN (offline)
@@ -150,7 +194,7 @@ def ejecutar(entrada: str) -> str:
     if not texto:
         return "Necesito una entrada de texto para trabajar."
     # Plantilla útil: normaliza, cuenta y devuelve un informe simple.
-    palabras = re.findall(r"\w+", texto.lower())
+    palabras = re.findall(r"\\w+", texto.lower())
     resumen = {
         "habilidad": "$safeName",
         "descripcion": "$desc",

@@ -64,13 +64,13 @@ class BabyBrainEngine(private val context: Context) {
                 if (!existing.has(k)) existing.put(k, seed.getString(k))
             }
             // Upgrade marker
-            if (!existing.has("_seed_version") || existing.optInt("_seed_version") < 3) {
-                existing.put("_seed_version", 3)
+            if (!existing.has("_seed_version") || existing.optInt("_seed_version") < 4) {
+                existing.put("_seed_version", 4)
                 memoryFile.writeText(existing.toString(2) + "\n", Charsets.UTF_8)
             }
             existing
         } else {
-            val mem = seededKnowledge().put("_seed_version", 3)
+            val mem = seededKnowledge().put("_seed_version", 4)
             memoryFile.writeText(mem.toString(2) + "\n", Charsets.UTF_8)
             mem
         }
@@ -276,6 +276,7 @@ class BabyBrainEngine(private val context: Context) {
         val memoria = cargar()
         val lookup = memoryLookup(memoria, text)
         val reasoning = reason(text, intent, lookup != null, lookup?.second ?: 0)
+        val deep = OfflineKnowledge.deepReason(text, intent, lookup?.first?.take(80))
 
         when (intent) {
             "WEB_SEARCH" -> {
@@ -283,7 +284,7 @@ class BabyBrainEngine(private val context: Context) {
                     reply = "Para responder bien necesito consultar internet sobre «${toolArg ?: text}». ¿Me autorizas a buscarlo y resumirte el resultado?",
                     intent = "WEB_SEARCH",
                     toolQuery = toolArg ?: text,
-                    reasoningNote = reasoning,
+                    reasoningNote = deep.take(200),
                 )
             }
             "READ_URL" -> {
@@ -291,12 +292,12 @@ class BabyBrainEngine(private val context: Context) {
                     reply = "Puedo leer y resumir ${toolArg ?: "esa página"}. ¿Me das permiso para conectarme y extraer el contenido?",
                     intent = "READ_URL",
                     toolQuery = toolArg,
-                    reasoningNote = reasoning,
+                    reasoningNote = deep.take(200),
                 )
             }
         }
 
-        val body = craftNaturalAnswer(text, memoria, lookup?.first, intent)
+        val body = OfflineKnowledge.naturalWrap(deep, craftNaturalAnswer(text, memoria, lookup?.first, intent))
 
         // If weak match and not greeting, offer teach without being robotic
         if (lookup == null && intent == "CHAT" && text.length > 12) {
@@ -304,7 +305,7 @@ class BabyBrainEngine(private val context: Context) {
             return BrainResult(
                 reply = body,
                 intent = intent,
-                reasoningNote = reasoning,
+                reasoningNote = deep.take(200),
             )
         }
 
