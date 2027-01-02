@@ -64,13 +64,13 @@ class BabyBrainEngine(private val context: Context) {
                 if (!existing.has(k)) existing.put(k, seed.getString(k))
             }
             // Upgrade marker
-            if (!existing.has("_seed_version") || existing.optInt("_seed_version") < 4) {
-                existing.put("_seed_version", 4)
+            if (!existing.has("_seed_version") || existing.optInt("_seed_version") < 5) {
+                existing.put("_seed_version", 5)
                 memoryFile.writeText(existing.toString(2) + "\n", Charsets.UTF_8)
             }
             existing
         } else {
-            val mem = seededKnowledge().put("_seed_version", 4)
+            val mem = seededKnowledge().put("_seed_version", 5)
             memoryFile.writeText(mem.toString(2) + "\n", Charsets.UTF_8)
             mem
         }

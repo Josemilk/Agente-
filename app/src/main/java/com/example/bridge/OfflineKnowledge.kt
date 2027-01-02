@@ -85,6 +85,7 @@ object OfflineKnowledge {
         "permisos android" to "Manifest + request en runtime (peligrosos). Explica por qué antes de pedir.",
         "workmanager" to "Tareas diferibles con garantías: red, batería. No para cron exacto en milisegundos.",
         "probar habilidad" to "Tras crearla en taller/, el probador exige def ejecutar y respeta policy.json. Luego promover a habilidades/.",
+        "capa neural" to "Uso una capa de razonamiento on-device (clasificación de intención + plan multipaso) para entenderte mejor aunque no haya GGUF descargado.",
         "razonamiento profundo" to "Antes de responder: defino meta, listo supuestos, busco contradicciones, elijo herramienta si hace falta, verifico el resultado y te lo explico en español claro.",
         "descompone el problema" to "1) Resultado deseado. 2) Restricciones. 3) Datos disponibles. 4) Subproblemas. 5) Orden de ataque. 6) Prueba del primer paso.",
         "pensamiento critico" to "Cuestiono la premisa, busco evidencia, considero alternativas y el costo de equivocarme antes de proponer una solución.",

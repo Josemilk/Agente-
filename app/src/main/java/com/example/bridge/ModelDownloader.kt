@@ -122,7 +122,44 @@ val PRESET_GGUF_MODELS: List<PresetGgufModel> = listOf(
         quantization = "DIFFUSION",
         description = "Imagen rápida FLUX.1 · no es modelo de chat GGUF; catálogo + cableado de descarga.",
     ),
+    PresetGgufModel(
+        id = "crypto_trading_7b",
+        displayName = "Crypto Trading Analyst 7B (Q4_K_M)",
+        fileName = "finance-llm-7b-q4_k_m.gguf",
+        sizeLabel = "~4.5 GB",
+        downloadUrl = "https://huggingface.co/TheBloke/finance-LLM-13B-GGUF/resolve/main/finance-llm-13b.Q3_K_M.gguf",
+        quantization = "Q3_K_M",
+        description = "Análisis financiero / cripto (educativo). No es consejo de inversión automatizado.",
+    ),
+    PresetGgufModel(
+        id = "crypto_qwen",
+        displayName = "Qwen2.5 1.5B · trading notes",
+        fileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        sizeLabel = "~986 MB",
+        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        quantization = "Q4_K_M",
+        description = "Ligero para notas de mercado y cálculo; combina con tus datos.",
+    ),
+    PresetGgufModel(
+        id = "video_svd_ref",
+        displayName = "Stable Video Diffusion (ref. docs)",
+        fileName = "svd-ref-note.gguf",
+        sizeLabel = "N/A · vídeo",
+        downloadUrl = "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt/resolve/main/README.md",
+        quantization = "VIDEO",
+        description = "Referencia SVD. En el chat, Mi IA genera vídeo local con fotogramas FLUX + ensamblado MP4.",
+    ),
+    PresetGgufModel(
+        id = "video_animatediff_ref",
+        displayName = "AnimateDiff / motion (ref.)",
+        fileName = "animatediff-ref-note.gguf",
+        sizeLabel = "N/A · vídeo",
+        downloadUrl = "https://huggingface.co/guoyww/animatediff/resolve/main/README.md",
+        quantization = "VIDEO",
+        description = "Referencia motion. Pipeline práctico del agente: guion → FLUX frames → MP4 local.",
+    ),
 )
+
 
 data class InstalledModelFile(
     val fileName: String,

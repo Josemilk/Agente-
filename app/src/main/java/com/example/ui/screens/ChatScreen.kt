@@ -63,6 +63,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -462,11 +467,13 @@ private fun ChatBubble(
                     )
                 }
                 val formattedText = remember(message.text) { formatChatText(message.text) }
-                Text(
-                    text = formattedText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isUser) SurfaceWhite else InkPrimary,
-                )
+                SelectionContainer {
+                    Text(
+                        text = formattedText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isUser) SurfaceWhite else InkPrimary,
+                    )
+                }
 
                 val imgPath = message.imagePath
                 if (!imgPath.isNullOrBlank()) {
@@ -480,14 +487,41 @@ private fun ChatBubble(
                     }
                     if (decodedBitmap != null) {
                         Spacer(Modifier.height(10.dp))
+                        var scale by remember { mutableStateOf(1f) }
+                        var offsetX by remember { mutableStateOf(0f) }
+                        var offsetY by remember { mutableStateOf(0f) }
                         Image(
                             bitmap = decodedBitmap!!,
-                            contentDescription = "Imagen generada por el agente",
-                            contentScale = ContentScale.FillWidth,
+                            contentDescription = "Imagen generada por el agente · pellizca para zoom",
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(max = 420.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp)),
+                                .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offsetX,
+                                    translationY = offsetY,
+                                )
+                                .pointerInput(Unit) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        scale = (scale * zoom).coerceIn(1f, 5f)
+                                        if (scale > 1f) {
+                                            offsetX += pan.x
+                                            offsetY += pan.y
+                                        } else {
+                                            offsetX = 0f
+                                            offsetY = 0f
+                                        }
+                                    }
+                                },
+                        )
+                        Text(
+                            text = "Pellizca para zoom · arrastra para mover",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkSecondary,
                         )
                         TextButton(onClick = { onSaveImageToGallery(imgPath) }) {
                             Text("Descargar a galería", color = InkPrimary)

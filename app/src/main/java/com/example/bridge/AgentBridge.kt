@@ -41,6 +41,7 @@ class AgentBridge(
     val cloudCompiler: ApkCloudCompiler? = null,
     val personalBrainTrainer: PersonalBrainTrainer? = null,
     val imageGen: ImageGenerationService? = null,
+    val videoGen: VideoGenerationService? = null,
 ) {
 
 
@@ -535,6 +536,111 @@ class AgentBridge(
             if (localCfg.engine == "mi_ia") {
                 emitActivity(PipelineStage.PLANIFICADOR, "Mi IA razonando…", LiveStatusLevel.THINKING)
                 onLiveChange(PipelineStage.PLANIFICADOR, "Razonando…", LiveStatusLevel.THINKING)
+
+                val neural = NeuralReasoner.understand(userText, hasAttachment = !attachmentContent.isNullOrBlank())
+                emitActivity(
+                    PipelineStage.PLANIFICADOR,
+                    "Comprensión ${(neural.confidence * 100).toInt()}% · ${neural.intent} · ${neural.paraphrase.take(80)}",
+                    LiveStatusLevel.THINKING,
+                )
+
+                // File attachment reasoning
+                if (!attachmentContent.isNullOrBlank() && (
+                    neural.intent == "FILE_ANALYZE" || lower.contains("archivo") || lower.contains("adjunto") ||
+                        lower.contains("analiza") || lower.contains("lee") || lower.contains("resume")
+                    )
+                ) {
+                    val analysis = buildString {
+                        appendLine("He analizado el archivo **${attachmentName ?: "adjunto"}**.")
+                        appendLine()
+                        appendLine(attachmentContent.take(3500))
+                        appendLine()
+                        appendLine("**Qué entendí que quieres:** ${neural.paraphrase}")
+                        appendLine("**Plan:**")
+                        neural.plan.forEachIndexed { i, s -> appendLine("${i + 1}. $s") }
+                        appendLine()
+                        appendLine("Si quieres otra acción (buscar, transformar, crear habilidad con este contenido), dímelo.")
+                    }
+                    dao.insertMessage(
+                        MessageEntity(
+                            sender = MessageSender.AGENT.name,
+                            text = analysis,
+                            timestampMs = System.currentTimeMillis(),
+                            toolBadge = "mi_ia · archivo",
+                        )
+                    )
+                    workspace.appendHistorialJson("model", analysis)
+                    onLiveChange(PipelineStage.IDLE, "Archivo analizado", LiveStatusLevel.OK)
+                    return
+                }
+
+                // Video generation
+                if (neural.intent == "GENERATE_VIDEO" || lower.contains("genera un video") || lower.contains("genera un vídeo") || lower.contains("haz un video") || lower.contains("haz un vídeo")) {
+                    val prompt = neural.entities["prompt"] ?: userText
+                    insertApprovalRequest(
+                        kind = ApprovalKind.GENERATE_IMAGE,
+                        toolName = "Generar vídeo",
+                        description = "Vídeo local FLUX frames → MP4: $prompt",
+                        originalPrompt = userText,
+                        question = "Voy a generar un **vídeo local** (fotogramas FLUX + ensamblado MP4 en el teléfono) sobre **"${prompt.take(120)}"**. ¿Me autorizas?",
+                        payload = "VIDEO|$prompt",
+                        onLiveChange = onLiveChange,
+                    )
+                    return
+                }
+
+                // WhatsApp / notifications
+                if (neural.intent == "WHATSAPP_READ" || (lower.contains("whatsapp") && (lower.contains("lee") || lower.contains("mensaje") || lower.contains("notific")))) {
+                    insertApprovalRequest(
+                        kind = ApprovalKind.RUN_TASK,
+                        toolName = "WhatsApp · notificaciones",
+                        description = "Leer notificaciones recientes (WhatsApp si el listener está activo)",
+                        originalPrompt = userText,
+                        question = "Puedo leer **notificaciones recientes** (incl. WhatsApp si activaste el listener). No accedo al historial privado cifrado sin Accessibility. ¿Me autorizas a leer notificaciones?",
+                        payload = "WHATSAPP_READ|",
+                        onLiveChange = onLiveChange,
+                    )
+                    return
+                }
+                if (neural.intent == "WHATSAPP_REPLY" || (lower.contains("whatsapp") && (lower.contains("responde") || lower.contains("contesta")))) {
+                    insertApprovalRequest(
+                        kind = ApprovalKind.RUN_TASK,
+                        toolName = "WhatsApp · abrir y responder",
+                        description = "Abrir WhatsApp para que confirmes el mensaje",
+                        originalPrompt = userText,
+                        question = "Puedo **abrir WhatsApp** y proponerte un texto de respuesta. El envío final lo confirmas tú en WhatsApp (no envío oculto). ¿Sigo?",
+                        payload = "WHATSAPP_OPEN|$userText",
+                        onLiveChange = onLiveChange,
+                    )
+                    return
+                }
+
+                // Open / list apps
+                if (neural.intent == "LIST_APPS" || lower.contains("apps instaladas") || lower.contains("aplicaciones instaladas")) {
+                    insertApprovalRequest(
+                        kind = ApprovalKind.RUN_TASK,
+                        toolName = "Listar apps",
+                        description = "Listar aplicaciones instaladas lanzables",
+                        originalPrompt = userText,
+                        question = "¿Me autorizas a listar las apps instaladas en el teléfono?",
+                        payload = "LIST_APPS|",
+                        onLiveChange = onLiveChange,
+                    )
+                    return
+                }
+                if (neural.intent == "OPEN_APP" || (lower.startsWith("abre ") || lower.startsWith("abrir "))) {
+                    val appQ = neural.entities["app"] ?: userText.removePrefix("abre ").removePrefix("Abrir ").trim()
+                    insertApprovalRequest(
+                        kind = ApprovalKind.RUN_TASK,
+                        toolName = "Abrir app",
+                        description = "Abrir $appQ",
+                        originalPrompt = userText,
+                        question = "¿Abro **$appQ**?",
+                        payload = "OPEN_APP_QUERY|$appQ",
+                        onLiveChange = onLiveChange,
+                    )
+                    return
+                }
 
                 // Image requests from Mi IA → FLUX/SDXL path (no Gemini)
                 val imgProposalEarly = detectImageGenerationOrder(userText, lower, recentChatRows)
@@ -1394,6 +1500,47 @@ class AgentBridge(
                     val text = OfflineKnowledge.offlineSummarizePage(arg, page.output)
                     savePlainAgentReply(text, "leer_pagina", onStreamingText, onLiveChange)
                 }
+                "WHATSAPP_READ" -> {
+                    val eco = ecosystem
+                    val rawNotif = eco?.readRecentNotifications(25)?.getOrElse { "Listener no disponible: ${it.message}" } ?: "Ecosistema no disponible"
+                    val filtered = rawNotif.lines().filter {
+                        it.contains("whatsapp", true) || it.contains("com.whatsapp", true) || it.length > 10
+                    }.joinToString("\n").ifBlank { rawNotif }
+                    val text = buildString {
+                        appendLine("**Notificaciones recientes** (WhatsApp resaltado si aparece):")
+                        appendLine(filtered.take(3500))
+                        appendLine()
+                        appendLine("_Requiere Notification Listener activo. No es el historial completo cifrado de WhatsApp._")
+                    }
+                    savePlainAgentReply(text, "whatsapp · notif", onStreamingText, onLiveChange)
+                }
+                "WHATSAPP_OPEN" -> {
+                    val mgr = appManager
+                    val launched = mgr?.findMatchingApp("WhatsApp")?.let { mgr.launchApp(it.packageName).getOrElse { e -> e.message } }
+                        ?: mgr?.launchApp("com.whatsapp")?.getOrElse { e -> e.message }
+                        ?: "No pude abrir WhatsApp"
+                    val suggestion = arg.replace(Regex("(?i).*whatsapp"), "").trim().ifBlank { arg }
+                    val text = buildString {
+                        appendLine(launched)
+                        appendLine()
+                        appendLine("**Borrador de respuesta sugerido:**")
+                        appendLine(suggestion.take(500))
+                        appendLine()
+                        appendLine("Pégalo en WhatsApp y envía tú mismo cuando quieras.")
+                    }
+                    savePlainAgentReply(text, "whatsapp", onStreamingText, onLiveChange)
+                }
+                "OPEN_APP_QUERY" -> {
+                    val mgr = appManager
+                    val app = mgr?.findMatchingApp(arg)
+                    val text = if (app != null) {
+                        mgr.launchApp(app.packageName).getOrElse { "Error: ${it.message}" } + " (${app.label})"
+                    } else {
+                        val list = mgr?.listLaunchableApps()?.take(30)?.joinToString("\n") { "• ${it.label}" } ?: ""
+                        "No encontré app «$arg». Algunas instaladas:\n$list"
+                    }
+                    savePlainAgentReply(text, "abrir app", onStreamingText, onLiveChange)
+                }
                 else -> saveErrorReply("Tarea no válida.", onLiveChange)
             }
         } catch (e: CancellationException) {
@@ -2029,6 +2176,31 @@ class AgentBridge(
                     workspace.appendHistorialJson("model", caption)
                 }
 
+                "VIDEO" -> {
+                    val gen = videoGen ?: error("Servicio de vídeo no disponible")
+                    onLiveChange(PipelineStage.TALLER, "Generando vídeo (frames FLUX)…", LiveStatusLevel.WORKSHOP)
+                    emitActivity(PipelineStage.TALLER, "Vídeo local: ${arg.take(60)}", LiveStatusLevel.WORKSHOP)
+                    val dir = java.io.File(workspace.workspaceRoot, "datos/videos").apply { mkdirs() }
+                    val result = gen.generateFromPrompt(arg, dir, frameCount = 5).getOrThrow()
+                    val caption = buildString {
+                        appendLine("Vídeo generado localmente (**FLUX frames → MP4**).")
+                        appendLine("Prompt: **${arg.take(140)}**")
+                        appendLine("Archivo: `${result.videoFile.absolutePath}`")
+                        appendLine("Fotogramas: ${result.frameFiles.size}")
+                    }
+                    dao.insertMessage(
+                        MessageEntity(
+                            sender = MessageSender.AGENT.name,
+                            text = caption,
+                            timestampMs = System.currentTimeMillis(),
+                            toolBadge = "video · flux",
+                            imagePath = result.frameFiles.firstOrNull()?.absolutePath,
+                        )
+                    )
+                    workspace.appendHistorialJson("model", caption)
+                    emitActivity(PipelineStage.HABILIDADES, "Vídeo: ${result.videoFile.name}", LiveStatusLevel.OK)
+                    onLiveChange(PipelineStage.IDLE, "vídeo listo", LiveStatusLevel.OK)
+                }
                 "FLUX", "SDXL", "AI" -> {
                     val engine = when (mode.uppercase()) {
                         "SDXL" -> ImageGenerationService.Engine.SDXL

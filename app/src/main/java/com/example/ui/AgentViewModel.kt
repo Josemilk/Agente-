@@ -10,6 +10,7 @@ import com.example.bridge.AgentTools
 import com.example.bridge.AiBrain
 import com.example.bridge.BabyBrainEngine
 import com.example.bridge.ImageGenerationService
+import com.example.bridge.VideoGenerationService
 import com.example.bridge.AndroidProjectBuilder
 import com.example.bridge.ApkCloudCompiler
 import com.example.bridge.CloudCompilerConfig
@@ -103,6 +104,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val localEngine = LocalModelEngine(workspace)
     private val babyBrain = BabyBrainEngine(application)
     private val imageGen = ImageGenerationService(application)
+    private val videoGen = VideoGenerationService(application, imageGen)
     private val downloader = ModelDownloader(application)
     private val personalBrainTrainer = PersonalBrainTrainer(application)
     private val personalBrainDir = application.filesDir.resolve("personal_brain")
@@ -111,7 +113,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     private val projectBuilder = AndroidProjectBuilder(application, workspace, brain)
     private val cloudCompiler = ApkCloudCompiler(application)
     private val bridge = AgentBridge(
-        dao, workspace, tools, brain, localEngine, babyBrain, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer, imageGen
+        dao, workspace, tools, brain, localEngine, babyBrain, downloader, appManager, ecosystem, projectBuilder, cloudCompiler, personalBrainTrainer, imageGen, videoGen
     )
 
     val downloadState: StateFlow<ModelDownloadState> = downloader.state
@@ -643,19 +645,63 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                var displayName = "archivo.txt"
+                var displayName = "archivo"
+                var mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
                 ctx.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                     val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if (idx >= 0 && cursor.moveToFirst()) {
                         displayName = cursor.getString(idx) ?: displayName
                     }
                 }
-                val text = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                    it.readText().take(6000)
-                }.orEmpty()
+                val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                val size = bytes.size
+                val text: String = when {
+                    mime.startsWith("text/") || displayName.endsWith(".txt", true) ||
+                        displayName.endsWith(".md", true) || displayName.endsWith(".json", true) ||
+                        displayName.endsWith(".csv", true) || displayName.endsWith(".py", true) ||
+                        displayName.endsWith(".kt", true) || displayName.endsWith(".xml", true) -> {
+                        bytes.toString(Charsets.UTF_8).take(12000)
+                    }
+                    mime.startsWith("image/") -> {
+                        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val dims = if (bmp != null) "${bmp.width}x${bmp.height}" else "?"
+                        bmp?.recycle()
+                        "IMAGEN adjunta: $displayName · MIME $mime · ${size} bytes · resolución $dims. " +
+                            "El usuario puede pedir describirla, usarla de referencia o guardarla."
+                    }
+                    displayName.endsWith(".pdf", true) || mime == "application/pdf" -> {
+                        // Best-effort text extraction without extra PDF libs
+                        val asLatin = bytes.toString(Charsets.ISO_8859_1)
+                        val extracted = Regex("""\(([^)]{4,200})\)""").findAll(asLatin)
+                            .map { it.groupValues[1] }
+                            .filter { it.any { ch -> ch.isLetter() } }
+                            .take(40)
+                            .joinToString(" ")
+                        "PDF: $displayName · ${size} bytes.\nExtracto heurístico:\n${extracted.take(4000).ifBlank { "(sin texto extraíble rápido; pide otra acción)" }}"
+                    }
+                    else -> {
+                        val head = bytes.take(16).joinToString(" ") { b -> "%02X".format(b) }
+                        "BINARIO: $displayName · MIME $mime · ${size} bytes · header $head. " +
+                            "Puedo renombrar, clasificar o indicar cómo procesarlo."
+                    }
+                }
+                val summary = buildString {
+                    appendLine("=== Archivo adjunto ===")
+                    appendLine("Nombre: $displayName")
+                    appendLine("MIME: $mime")
+                    appendLine("Tamaño: $size bytes")
+                    appendLine("--- Contenido / análisis ---")
+                    append(text)
+                }
                 withContext(Dispatchers.Main) {
                     _uiState.update {
-                        it.copy(attachmentName = displayName, attachmentContent = text)
+                        it.copy(attachmentName = displayName, attachmentContent = summary)
+                    }
+                }
+            }.onFailure {
+                withContext(Dispatchers.Main) {
+                    _uiState.update {
+                        it.copy(liveHeadline = "No pude leer el archivo", liveLevel = LiveStatusLevel.ERROR)
                     }
                 }
             }
