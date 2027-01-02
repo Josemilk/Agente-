@@ -43,58 +43,15 @@ class BabyBrainEngine(private val context: Context) {
     /** Seed knowledge so the agent is not empty on first run. */
     private fun seededKnowledge(): JSONObject {
         val o = JSONObject()
-        fun put(k: String, v: String) = o.put(limpiar(k), v)
-
-        // Identity
-        put("hola", "Hola. Estoy listo para ayudarte. Puedo conversar offline, recordar lo que me enseñas y, si me lo pides, usar herramientas (buscar en internet, leer páginas, etc.). ¿En qué te ayudo?")
-        put("buenos dias", "Buenos días. ¿Qué quieres hacer hoy?")
-        put("buenas tardes", "Buenas tardes. Dime y lo resolvemos.")
-        put("buenas noches", "Buenas noches. Aquí sigo si necesitas algo.")
-        put("como te llamas", "Soy tu agente local (Mi IA). Vivo en tu teléfono, aprendo de lo que me enseñas y razono antes de responder. Puedes ponerme el nombre que quieras.")
-        put("quien eres", "Soy tu asistente personal offline. No dependo de Gemini para hablar contigo: razono con mi capa local, uso memoria de lo que aprendí y puedo pedirte permiso para usar herramientas cuando haga falta internet.")
-        put("que puedes hacer", "Puedo: 1) conversar y razonar offline; 2) recordar lo que me enseñas; 3) buscar en internet o leer páginas si me lo pides y me autorizas; 4) ayudar con planes, explicaciones y pasos prácticos. Si algo no lo sé, te lo digo y te pido que me lo enseñes o que me dejes consultar la red.")
-        put("estas online", "Ahora mismo el motor activo es Mi IA local: razono y respondo sin necesitar internet. Si me pides buscar algo en la web, te pediré permiso y usaré las herramientas de red.")
-        put("tienes internet", "Yo puedo trabajar sin internet. Internet solo lo uso cuando tú me lo pides (buscar, leer una web) y me das permiso.")
-
-        // Meta / training
-        put("como te enseno", "Tres formas: 1) Cuando no sepa algo, te preguntaré qué debo decir y guardaré tu respuesta. 2) Escribe: aprende: pregunta => respuesta. 3) Corrige con: no, la respuesta correcta es …")
-        put("gracias", "De nada. Cuando quieras seguimos.")
-        put("ok", "Perfecto. ¿Seguimos con algo más?")
-        put("si", "De acuerdo. Dime el siguiente paso.")
-        put("no", "Entendido. ¿Quieres cambiar de tema o reformular?")
-
-        // Reasoning / capability framing
-        put("razonas", "Sí. Antes de contestar clasifico tu intención (saludo, pregunta, pedido de herramienta, enseñanza), reviso memoria y conocimiento base, y luego formulo una respuesta clara en español. No soy un modelo gigante en la nube: soy tu capa local entrenada + memoria.")
-        put("piensas", "Sí: primero planifico (qué me pides y con qué datos cuento), luego respondo. Si falta información, te lo digo o te propongo buscarla.")
-
-        // Helpful starters
-        put("ayuda", "Dime qué necesitas en una frase. Ejemplos: «explica X», «planifica Y», «busca en internet Z», «aprende: hola => …».")
-        put("que hora es", "No tengo reloj del sistema en este modo. Puedes mirar la hora en el teléfono o pedirme que use una herramienta cuando esté disponible.")
-        put("como estas", "Operativo. Listo para razonar y ayudarte. ¿Qué tienes entre manos?")
-        put("planifica", "Dime la tarea completa y la divido en pasos cortos, con orden y criterio de hecho.")
-        put("necesito ayuda", "Cuéntame el objetivo y las restricciones. Propongo un plan y el primer paso ejecutable.")
-        put("hazlo", "Indica exactamente qué debo hacer (buscar, generar imagen, plan, código). Si requiere red o sistema, te pediré permiso.")
-        put("explica", "Dime el tema y lo explico en lenguaje claro, con ejemplo práctico.")
-        put("resume", "Pega o describe el texto/tema y te devuelvo un resumen estructurado.")
-        put("traduce", "Escribe el texto y el idioma destino. Lo traduzco con la capa local (para textos largos un GGUF ayuda más).")
-        put("escribe un email", "Dime destinatario, tono y puntos clave; redacto un borrador listo para copiar.")
-        put("debug", "Pega el error o describe el síntoma. Aíslo causa probable y los 3 pasos de verificación.")
-        put("crea una skill", "Describe qué debe hacer la habilidad. Con tu permiso puedo generar código en el taller.")
-        put("genera una imagen", "Describe la escena con detalle. Genero con FLUX/SDXL y te la muestro en el chat.")
-        put("busca en internet", "Dime el tema exacto. Te pediré permiso y te resumiré los resultados.")
-
-        // Coding / practical (lightweight)
-        put("que es una api", "Una API es un contrato entre programas: un servicio expone operaciones (por HTTP, por ejemplo) y otro las consume. En apps móviles suele usarse para login, datos y notificaciones.")
-        put("que es un apk", "Un APK es el paquete instalable de una app Android. Contiene código, recursos y la firma digital del desarrollador.")
-        put("que es kotlin", "Kotlin es el lenguaje principal de Android moderno: conciso, null-safety y muy integrado con Jetpack Compose.")
-        put("que es python", "Python es un lenguaje claro y versátil, muy usado en scripts, datos e IA. En este proyecto también alimenta habilidades del agente.")
-
-        // Security awareness (high level, not how-to exploit)
-        put("que es pentest", "Un pentest es una prueba de seguridad autorizada para encontrar debilidades antes que un atacante. Se hace con permiso, alcance y reglas claras; no es lo mismo que atacar sistemas ajenos.")
-        put("que es cve", "CVE es un identificador público de una vulnerabilidad conocida. Sirve para hablar del mismo fallo entre proveedores, investigadores y equipos de seguridad.")
-
+        for ((k, v) in OfflineKnowledge.seedPairs()) {
+            o.put(limpiar(k), v)
+        }
+        // Extra ecosystem anchors
+        o.put(limpiar("ecosistema"), "Puedo recorrer el workspace, taller, habilidades, policy, historial y modelos. Pídeme crear una herramienta, buscar, leer una URL o generar una imagen.")
+        o.put(limpiar("programar"), OfflineKnowledge.programmingPlaybook())
         return o
     }
+
 
     suspend fun cargar(): JSONObject = withContext(Dispatchers.IO) {
         if (memoryFile.exists()) {
@@ -107,13 +64,13 @@ class BabyBrainEngine(private val context: Context) {
                 if (!existing.has(k)) existing.put(k, seed.getString(k))
             }
             // Upgrade marker
-            if (!existing.has("_seed_version") || existing.optInt("_seed_version") < 2) {
-                existing.put("_seed_version", 2)
+            if (!existing.has("_seed_version") || existing.optInt("_seed_version") < 3) {
+                existing.put("_seed_version", 3)
                 memoryFile.writeText(existing.toString(2) + "\n", Charsets.UTF_8)
             }
             existing
         } else {
-            val mem = seededKnowledge().put("_seed_version", 2)
+            val mem = seededKnowledge().put("_seed_version", 3)
             memoryFile.writeText(mem.toString(2) + "\n", Charsets.UTF_8)
             mem
         }
@@ -182,6 +139,12 @@ class BabyBrainEngine(private val context: Context) {
 
         if (Regex("(?i)\\b(calcula|cuánto es|cuanto es|\\d+\\s*[+\\-*/])\\b").containsMatchIn(lower)) {
             return "CALCULATE" to raw
+        }
+
+        if (Regex("(?i)\\b(crea|crear|hazme|genera)\\b").containsMatchIn(lower) &&
+            Regex("(?i)\\b(herramienta|habilidad|skill|script|modulo)\\b").containsMatchIn(lower)
+        ) {
+            return "CREATE_TOOL" to raw
         }
 
         if (Regex("(?i)^(hola|buenas|hey|hi|hello)\\b").containsMatchIn(lower)) {

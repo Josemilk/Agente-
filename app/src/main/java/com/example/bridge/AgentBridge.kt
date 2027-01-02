@@ -556,6 +556,32 @@ class AgentBridge(
                     emitActivity(PipelineStage.PLANIFICADOR, result.reasoningNote.take(120), LiveStatusLevel.THINKING)
                 }
                 when (result.intent) {
+                    "CREATE_TOOL" -> {
+                        val order = detectCreateToolOrder(userText, lower)
+                        if (order != null) {
+                            val (toolName, desc) = order
+                            insertApprovalRequest(
+                                kind = ApprovalKind.CREATE_TOOL,
+                                toolName = toolName,
+                                description = desc,
+                                originalPrompt = userText,
+                                question = "Voy a crear la herramienta **$toolName** en taller/ (código offline, sin Gemini). ¿Me autorizas?",
+                                payload = toolName,
+                                onLiveChange = onLiveChange,
+                            )
+                        } else {
+                            dao.insertMessage(
+                                MessageEntity(
+                                    sender = MessageSender.AGENT.name,
+                                    text = "Para crear una herramienta dime: «crea una herramienta llamada X que haga Y».",
+                                    timestampMs = System.currentTimeMillis(),
+                                    toolBadge = "mi_ia",
+                                )
+                            )
+                            onLiveChange(PipelineStage.IDLE, "Mi IA", LiveStatusLevel.OK)
+                        }
+                        return
+                    }
                     "WEB_SEARCH" -> {
                         val q = result.toolQuery ?: userText
                         insertApprovalRequest(
@@ -829,12 +855,19 @@ class AgentBridge(
             onLiveChange(PipelineStage.TALLER, "Creando taller/${approval.toolName}…", LiveStatusLevel.WORKSHOP)
             emitActivity(PipelineStage.TALLER, "creador.py escribiendo taller/${approval.toolName}", LiveStatusLevel.WORKSHOP)
             val liveBlocked = workspace.readBlockedRules()
-            var code = brain.generatePythonToolCode(
-                toolName = approval.toolName,
-                description = approval.description,
-                webContext = webContext,
-                blockedRules = liveBlocked,
-            )
+            // Prefer offline skill template (no Firebase). Optional cloud only if engine is not mi_ia.
+            var code = OfflineKnowledge.generatePythonSkill(approval.toolName, approval.description)
+            val cfgCreate = runCatching { localEngine.loadConfig() }.getOrNull()
+            if (cfgCreate?.engine != "mi_ia" && cfgCreate?.engine != "local_gguf") {
+                runCatching {
+                    code = brain.generatePythonToolCode(
+                        toolName = approval.toolName,
+                        description = approval.description,
+                        webContext = webContext,
+                        blockedRules = liveBlocked,
+                    )
+                }.onFailure { Log.w(TAG, "Cloud codegen failed, keeping offline template", it) }
+            }
             workspace.saveFile("taller/${approval.toolName}", code)
             onWorkspaceDirty()
 
@@ -846,13 +879,9 @@ class AgentBridge(
             if (!ok) {
                 emitActivity(PipelineStage.PROBADOR, "Fallo detectado ($note). Corrigiendo solo…", LiveStatusLevel.WORKSHOP)
                 onLiveChange(PipelineStage.TALLER, "Corrigiendo taller/${approval.toolName}…", LiveStatusLevel.WORKSHOP)
-                code = brain.generatePythonToolCode(
-                    toolName = approval.toolName,
-                    description = approval.description,
-                    webContext = search.output.take(1200),
-                    blockedRules = liveBlocked,
-                    previousError = note,
-                    previousCode = code,
+                code = OfflineKnowledge.generatePythonSkill(
+                    approval.toolName,
+                    approval.description + " | ajuste tras error: " + note,
                 )
                 workspace.saveFile("taller/${approval.toolName}", code)
                 onWorkspaceDirty()
@@ -1062,6 +1091,29 @@ class AgentBridge(
             }
     }
 
+
+    /** Reply path that never touches Gemini/Firebase — tools + offline knowledge only. */
+    private suspend fun savePlainAgentReply(
+        text: String,
+        toolBadge: String?,
+        onStreamingText: (String) -> Unit,
+        onLiveChange: (PipelineStage, String, LiveStatusLevel) -> Unit,
+    ) {
+        onStreamingText("")
+        val finalText = text.ifBlank { "No pude completar la tarea con las herramientas locales." }
+        dao.insertMessage(
+            MessageEntity(
+                sender = MessageSender.AGENT.name,
+                text = finalText,
+                timestampMs = System.currentTimeMillis(),
+                toolBadge = toolBadge,
+            )
+        )
+        workspace.appendHistorialJson("model", finalText)
+        onLiveChange(PipelineStage.IDLE, "activo", LiveStatusLevel.OK)
+        emitActivity(PipelineStage.IDLE, "Completado (offline/tools)", LiveStatusLevel.OK)
+    }
+
     private suspend fun streamAndSaveAgentReply(
         prompt: String,
         toolBadge: String?,
@@ -1071,16 +1123,34 @@ class AgentBridge(
         onStreamingText: (String) -> Unit,
         onLiveChange: (PipelineStage, String, LiveStatusLevel) -> Unit,
     ) {
-        val reply = brain.streamReply(
-            prompt = prompt,
-            agentSpec = agentSpec,
-            chatTurns = chatTurns,
-            savedMemoriesText = savedMemoriesText,
-        ) { partial ->
-            onStreamingText(partial)
+        // Never depend on Firebase when Mi IA is the active engine
+        val cfg = runCatching { localEngine.loadConfig() }.getOrNull()
+        val finalText: String
+        if (cfg?.engine == "mi_ia" || cfg?.engine == "local_gguf") {
+            onStreamingText("")
+            finalText = buildString {
+                appendLine("(Respuesta local · sin Gemini)")
+                appendLine()
+                // Prefer the tool-oriented prompt body after the last blank structure
+                append(prompt.take(4000))
+            }.ifBlank { "Listo (modo local)." }
+        } else {
+            val reply = try {
+                brain.streamReply(
+                    prompt = prompt,
+                    agentSpec = agentSpec,
+                    chatTurns = chatTurns,
+                    savedMemoriesText = savedMemoriesText,
+                ) { partial ->
+                    onStreamingText(partial)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "streamReply failed, falling back offline", e)
+                "No pude usar el modelo en la nube (${e.localizedMessage}). Usa **Mi IA** + herramientas locales, o revisa Firebase."
+            }
+            onStreamingText("")
+            finalText = reply.ifBlank { "No recibí respuesta del modelo. Intenta de nuevo." }
         }
-        onStreamingText("")
-        val finalText = reply.ifBlank { "No recibí respuesta del modelo. Intenta de nuevo." }
         dao.insertMessage(
             MessageEntity(
                 sender = MessageSender.AGENT.name,
@@ -1319,9 +1389,10 @@ class AgentBridge(
                 }
                 "READ_URL" -> {
                     emitActivity(PipelineStage.HERRAMIENTAS, "Leyendo web: $arg", LiveStatusLevel.WEB)
+                    onLiveChange(PipelineStage.HERRAMIENTAS, "Descargando página…", LiveStatusLevel.WEB)
                     val page = tools.leerPaginaWeb(arg)
-                    val prompt = "El usuario pidió: \"${approval.originalPrompt}\". Contenido extraído de $arg:\n${page.output}\nResume de forma clara, ordenada y directa en español (sin mostrar código)."
-                    streamAndSaveAgentReply(prompt, null, agentSpec, cleanTurns, savedMemoriesText, onStreamingText, onLiveChange)
+                    val text = OfflineKnowledge.offlineSummarizePage(arg, page.output)
+                    savePlainAgentReply(text, "leer_pagina", onStreamingText, onLiveChange)
                 }
                 else -> saveErrorReply("Tarea no válida.", onLiveChange)
             }
